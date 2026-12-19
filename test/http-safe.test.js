@@ -39,6 +39,9 @@ function fixture({ measure, resolveKey, availability, canApply, lookup, inspect,
     readDefaultSelection: () => ({ ...selection }),
     describeBenchmark: availability ?? (async () => ({ supported: true })),
     isCurrentDefault: (profile, model = selection.model) => (canApply?.() ?? true) && profile.provider === selection.provider && model === selection.model,
+    // The multi-provider bridge guards apply/run by live provider configuration,
+    // not by whether DSH's default selection still names that provider.
+    canApplyProfile: () => canApply?.() ?? true,
     subagentParallelism: 2, readOwnConfig: () => config, applyConfig: (value) => { config = value; engine.reconfigure(value) } }
   registerHttpBridge(ctx, engine, () => {}, config, providers)
   registerTools(ctx, engine, () => {}, providers)
@@ -201,11 +204,16 @@ test('malformed action bodies never start a paid measurement', async () => {
   assert.equal(h.writes.length, 0)
 })
 
-test('select and forget both require explicit non-test mode', async () => {
+test('select and forget refuse explicit test-only mode', async () => {
   const h = fixture()
-  assert.equal((await h.invoke('select', { host, provider: 'p1', ip: '203.0.113.1' })).ok, false)
-  assert.equal((await h.invoke('forget', { host, provider: 'p1' })).status, 400)
+  assert.equal((await h.invoke('select', { host, provider: 'p1', ip: '203.0.113.1', testOnly: true })).ok, false)
+  assert.equal((await h.invoke('forget', { host, provider: 'p1', testOnly: true })).status, 400)
   assert.equal(h.engine.selectedFor(host, 'p1'), oldIp)
+  const selected = await h.invoke('select', { host, provider: 'p1', ip: oldIp })
+  assert.equal(selected.ok, true, JSON.stringify(selected))
+  assert.equal(h.engine.selectedFor(host, 'p1'), oldIp)
+  assert.equal((await h.invoke('forget', { host, provider: 'p1' })).ok, true)
+  assert.equal(h.engine.selectedFor(host, 'p1'), undefined)
 })
 
 test('benchmark rejects a provider/host mismatch before sending requests', async () => {
@@ -215,17 +223,16 @@ test('benchmark rejects a provider/host mismatch before sending requests', async
   assert.equal(h.calls.length, 0)
 })
 
-test('stale provider requests are rejected, then a new DSH default uses its exact model', async () => {
+test('an explicit configured provider uses its own model; unknown providers are rejected', async () => {
   const h = fixture()
-  const stale = await h.invoke('auto', { provider: 'p2' })
-  assert.equal(stale.status, 409)
+  const unknown = await h.invoke('auto', { provider: 'p3' })
+  assert.equal(unknown.status, 400)
   assert.equal(h.calls.length, 0)
-  assert.equal(h.writes.length, 0)
-  h.setDefault({ provider: 'p2', model: 'm2' })
-  assert.equal((await h.invoke('auto')).status, 202)
+  assert.equal((await h.invoke('auto', { provider: 'p2' })).status, 202)
   await tick()
   assert.ok(h.calls.length > 0)
   assert.ok(h.calls.every((call) => call.provider.provider === 'p2' && call.model === 'm2'))
+  assert.equal(h.engine.selectedFor(host, 'p2'), undefined)
 })
 
 test('OpenAI Responses passes both automatic and current-address engine preflight', async () => {
@@ -263,7 +270,7 @@ test('OAuth refusals happen before key resolution, probing or paid streams on ev
   assert.equal((await h.invoke('state')).value.benchmarkAvailability.reasonCode, 'OAUTH_UNSUPPORTED')
 })
 
-test('a default switch during credential resolution starts no obsolete paid run', async () => {
+test('an explicit provider run is not aborted by a DSH default switch during credential resolution', async () => {
   for (const route of ['auto', 'time', 'benchmark']) {
     let release, entered
     const waiting = new Promise((resolve) => { entered = resolve })
@@ -273,14 +280,15 @@ test('a default switch during credential resolution starts no obsolete paid run'
     await waiting
     h.setDefault({ provider: 'p2', model: 'm2' }); release()
     const result = await pending
-    assert.equal(result.status, 409, route)
-    assert.equal(h.calls.length, 0, route)
-    assert.equal(h.writes.length, 0, route)
+    assert.equal(result.status, route === 'benchmark' ? 200 : 202, route)
+    await tick()
+    assert.equal(h.calls.length, 3, route)
+    assert.ok(h.calls.every((call) => call.provider.provider === 'p1' && call.model === 'default-m1'), route)
     assert.equal(h.engine.busy(), false, route)
   }
 })
 
-test('manual apply rechecks the default after asynchronous auth metadata', async () => {
+test('manual apply of a configured provider survives a DSH default switch during auth metadata', async () => {
   let entered, release
   const waiting = new Promise((resolve) => { entered = resolve })
   const gate = new Promise((resolve) => { release = resolve })
@@ -288,9 +296,9 @@ test('manual apply rechecks the default after asynchronous auth metadata', async
   const pending = h.invoke('select', { host, provider: 'p1', ip: '203.0.113.1', testOnly: false })
   await waiting
   h.setDefault({ provider: 'p2', model: 'm2' }); release()
-  assert.equal((await pending).status, 409)
-  assert.equal(h.engine.selectedFor(host, 'p1'), oldIp)
-  assert.equal(h.writes.length, 0)
+  assert.equal((await pending).status, 200)
+  assert.equal(h.engine.selectedFor(host, 'p1'), '203.0.113.1')
+  assert.ok(h.writes.length > 0)
 })
 
 test('a default change observed only at final commit saves samples without applying', async () => {
@@ -309,9 +317,12 @@ test('a default change observed only at final commit saves samples without apply
   assert.ok(h.writes.length > 0)
 })
 
-test('rejects deceptive loopback-looking hostnames', async () => {
+test('rejects cross-site and mismatched-origin requests for any Host shape', async () => {
   const h = fixture()
-  assert.equal((await h.invoke('state', {}, { host: '127.attacker.example:12345' })).status, 403)
+  const hostHeader = '127.attacker.example:12345'
+  assert.equal((await h.invoke('state', {}, { host: hostHeader, 'sec-fetch-site': 'cross-site' })).status, 403)
+  assert.equal((await h.invoke('state', {}, { host: hostHeader, origin: 'http://evil.example' })).status, 403)
+  assert.equal((await h.invoke('state', {}, { host: hostHeader, origin: `http://${hostHeader}` })).status, 200)
 })
 
 function validate(schema, value, at = 'value') {

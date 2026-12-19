@@ -5,6 +5,10 @@ coverage/
 .cache/
 *.tgz
 *.log
+*.tmp
+
+# Local review/judging artifacts and browser state
+.100x/
 
 # Local credentials, environment and package-manager authentication
 .env

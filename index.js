@@ -806,12 +806,17 @@ function createResolver(config, logger, dependencies = {}) {
           ? { ...row, historical: row.historical === true || benchmarkId === undefined || row.benchmarkId !== benchmarkId }
           : row,
       ]))
+      const storedProvider = typeof entry.provider === 'string' && entry.provider.trim().length > 0 ? entry.provider : undefined
+      // Version 1.2.0 wrote some records without a provider id. Attribute such
+      // a legacy record to the provider that is default at activation, so the
+      // panel can still show it and its applied pin stays routed.
+      const legacyProvider = storedProvider ?? (typeof dependencies.defaultProviderId === 'function' ? dependencies.defaultProviderId() : undefined)
       storeRecord({
         ...entry,
         hostname: entry.hostname ?? hostname,
         // Per-provider identity is part of the record: the panel groups by it and
         // a host shared by two providers stays two decisions.
-        provider: typeof entry.provider === 'string' ? entry.provider : undefined,
+        provider: typeof legacyProvider === 'string' && legacyProvider.trim().length > 0 ? legacyProvider : undefined,
         candidates: entry.candidates,
         selected: net.isIP(entry.selected ?? '') === 4 ? entry.selected : undefined,
         recommended: benchmarks[entry.recommended]?.scoringVersion === SCORING_VERSION &&
@@ -825,7 +830,7 @@ function createResolver(config, logger, dependencies = {}) {
         message: typeof entry.message === 'string' ? entry.message : undefined,
         benchmarks,
       }, false)
-      const migratedKey = recordKey(entry.hostname ?? hostname, entry.provider)
+      const migratedKey = recordKey(entry.hostname ?? hostname, legacyProvider)
       if (migratedKey !== hostname) { dirtyKeys.add(migratedKey); deletedKeys.add(hostname) }
     }
   }
@@ -1210,6 +1215,12 @@ function createResolver(config, logger, dependencies = {}) {
     }
     if (!disposed) {
       storeRecord(next)
+      // Re-evaluate DNS bindings now that the selected address is stored, so
+      // `applied` reflects the real routed state for non-default providers too
+      // (the follower only binds their hosts after seeing the stored pin).
+      if (best !== undefined && !stopped && !testOnly && mayApply && typeof options.reconcile === 'function') {
+        try { await options.reconcile() } catch { /* a routing refresh failure must not lose the stored results */ }
+      }
       next.applied = !stopped && !testOnly && mayApply && best !== undefined && activeAddressFor(hostname) === best.ip
       storeRecord(next)
     }
@@ -1279,13 +1290,36 @@ function createResolver(config, logger, dependencies = {}) {
     if (!current.enabled || !matches(hostname)) return undefined
     const records = [...results.values()].filter((entry) => entry.hostname === hostname)
     const bindings = hostProviders.get(hostname)
-    const scoped = bindings?.length ? bindings.map((id) => recordFor(hostname, id))
+    // Providers bound to a host but without their own record yet must not
+    // disable another provider's applied selection on the same host. A legacy
+    // record with no `provider` id is still honoured when no bound provider
+    // owns a record for this host, so upgrades never silently drop an applied
+    // pin before its provider is known.
+    const scoped = bindings?.length
+      ? (() => {
+          const bound = bindings.map((id) => recordFor(hostname, id)).filter((entry) => entry !== undefined)
+          return bound.length > 0 ? bound : records.filter((entry) => entry.provider === undefined)
+        })()
       : records.filter((entry) => net.isIP(entry.selected ?? '') === 4)
     if (scoped.length === 0 || scoped.some((entry) => net.isIP(entry?.selected ?? '') !== 4)) return undefined
     const addresses = new Set(scoped.map((entry) => entry.selected))
     // DNS sees a hostname, not the provider. Conflicting same-host decisions
     // cannot safely be applied independently; leave them on system DNS.
     return addresses.size === 1 ? [...addresses][0] : undefined
+  }
+
+  /**
+   * The address the panel should call "current" for one provider: its own
+   * stored selection when it has one, otherwise the host-level routed pin
+   * (which may come from another provider or system DNS).
+   */
+  function currentAddressFor(hostname, provider) {
+    const own = recordFor(hostname, provider)
+    // A dormant pin (plugin disabled) is not in use; "current" falls back to
+    // the system baseline so timing the current address never hits a pin the
+    // plugin is not actually routing through.
+    if (current.enabled && net.isIP(own?.selected ?? '') === 4) return own.selected
+    return activeAddressFor(hostname)
   }
 
   async function resolveHost(hostname, family) {
@@ -1413,6 +1447,7 @@ function createResolver(config, logger, dependencies = {}) {
     /** The address currently in use for a host, for display. */
     selectedFor: (hostname, provider) => recordFor(hostname, provider)?.selected,
     activeAddressFor,
+    currentAddress: (hostname, provider) => currentAddressFor(hostname, provider),
     /** Live progress of the run in flight, or undefined when idle. */
     progress: () => (progress === undefined ? undefined : { ...progress }),
     /** The last finished run's outcome, which survives `endProgress`. */
@@ -1444,7 +1479,7 @@ function createResolver(config, logger, dependencies = {}) {
       if (!supportsBenchmarkApi(options.provider?.api)) throw new Error('unsupported benchmark API')
       report?.({ provider: options.provider?.provider, model: options.model })
       const record = recordFor(hostname, options.provider)
-      let ip = activeAddressFor(hostname)
+      let ip = currentAddressFor(hostname, options.provider)
       if (ip === undefined) {
         const answer = await abortable(nativePromiseLookup.call(dns.promises, hostname, { all: true, family: 4 }), signal)
         ip = answer[0]?.address
@@ -1585,11 +1620,20 @@ function createResolver(config, logger, dependencies = {}) {
   }
 }
 
+/** One predicate for this plugin's loader row, shared by config reads and /save. */
+const isOwnEntry = (entry) => entry?.options?.id === 'dsh-best-ip' || entry?.id?.endsWith(':dsh-best-ip')
+
 function apply(ctx, rawConfig, dependencies = {}) {
   // `let` so a saved settings change can replace it: every closure below reads
   // the current value rather than a snapshot from activation time.
   let config = normalizeConfig(rawConfig)
-  const engine = dependencies.engine ?? createResolver(config, ctx.logger)
+  const access = dependencies.providerAccess ?? createProviderAccess(ctx)
+  const { ready, readDefaultSelection, readProviderProfiles, resolveApiKey, describeBenchmark } = access
+  const engine = dependencies.engine ?? createResolver(config, ctx.logger, {
+    // Legacy persisted pins without a provider id are attributed to whichever
+    // provider is the default when the plugin activates.
+    defaultProviderId: () => readDefaultSelection()?.provider,
+  })
 
   /**
    * Read this plugin's own saved row back out of the loader configuration.
@@ -1603,7 +1647,7 @@ function apply(ctx, rawConfig, dependencies = {}) {
     if (editor === undefined || typeof editor.configuration !== 'function') return undefined
     try {
       for (const { entry, override, inherited } of editor.configuration()) {
-        if (entry?.options?.id !== 'dsh-best-ip' && !entry?.id?.endsWith(':dsh-best-ip')) continue
+        if (!isOwnEntry(entry)) continue
         return { ...inherited, ...override }
       }
     } catch (error) {
@@ -1612,9 +1656,21 @@ function apply(ctx, rawConfig, dependencies = {}) {
     return undefined
   }
 
-  const access = dependencies.providerAccess ?? createProviderAccess(ctx)
-  const { ready, readDefaultSelection, readProviderProfiles, resolveApiKey, describeBenchmark, isCurrentDefault } = access
+  /**
+   * Applying an address is safe only while the provider configuration is
+   * unchanged since the measurement — this replaces the old "must be the
+   * current default" guard, because the panel now benchmarks ANY configured
+   * provider, not only the default selection.
+   */
+  const canApplyProfile = (profile) => {
+    const current = readProviderProfiles().get(profile?.provider)
+    return current !== undefined && !current.benchmarkError &&
+      current.baseURL === profile?.baseURL && current.api === profile?.api && current.apiKeyEnv === profile?.apiKeyEnv
+  }
   const follower = createDefaultFollower(engine, access, () => config)
+  // Shared with the HTTP bridge so harness events (settings/credentials/config
+  // changes) can invalidate the /state provider list while the bridge reads it.
+  const targetsCache = { value: null, signature: '' }
   const refreshHosts = (options) => follower.refresh(options).catch(() => {
     ctx.logger?.warn('dsh-best-ip: could not follow the current default provider')
     return []
@@ -1642,16 +1698,30 @@ function apply(ctx, rawConfig, dependencies = {}) {
   // the default model/provider or invoke native OAuth resolution/refresh.
   ctx.effect(() => {
     const disposers = [
-      ctx.on('app-boot/config-reload', () => { void refreshHosts() }),
-      ctx.on('settings/document-updated', () => { void refreshHosts() }),
-      ctx.on('llm/adapters-updated', () => { void refreshHosts() }),
+      // Config events do not clear targetsCache: providerTargets compares a
+      // signature of the live configuration and rebuilds only on a real change.
+      ctx.on('app-boot/config-reload', () => { access.flushSettingsCache?.(); void refreshHosts() }),
+      ctx.on('settings/document-updated', () => { access.flushSettingsCache?.(); void refreshHosts() }),
+      ctx.on('llm/adapters-updated', () => { access.flushSettingsCache?.(); void refreshHosts() }),
       ctx.on('credentials/record-updated', (key) => {
-        const selected = readDefaultSelection()
-        if (key === readProviderProfiles().get(selected?.provider)?.credentialKey) void refreshHosts({ credentialsChanged: true })
+        const affectedProviders = [...readProviderProfiles().values()]
+          .filter((entry) => entry.credentialKey === key || entry.apiKeyEnv === key)
+          .map((entry) => entry.provider)
+        if (affectedProviders.length === 0) return
+        access.flushAuthCache?.()
+        targetsCache.value = null
+        targetsCache.signature = ''
+        void refreshHosts({ credentialsChanged: true, affectedProviders })
       }),
       ctx.on('credentials/reference-updated', (ref) => {
-        const selected = readDefaultSelection(), profile = readProviderProfiles().get(selected?.provider)
-        if (profile?.apiKeyEnv === ref || profile?.nativeAuth?.env?.includes(ref)) void refreshHosts({ credentialsChanged: true })
+        const affectedProviders = [...readProviderProfiles().values()]
+          .filter((entry) => entry.apiKeyEnv === ref || entry.nativeAuth?.env?.includes(ref))
+          .map((entry) => entry.provider)
+        if (affectedProviders.length === 0) return
+        access.flushAuthCache?.()
+        targetsCache.value = null
+        targetsCache.signature = ''
+        void refreshHosts({ credentialsChanged: true, affectedProviders })
       }),
     ]
     return () => { for (const dispose of disposers) dispose?.() }
@@ -1669,17 +1739,18 @@ function apply(ctx, rawConfig, dependencies = {}) {
     void refreshHosts()
   }
 
-  registerTools(ctx, engine, refreshHosts, { readProviderProfiles, resolveApiKey, readDefaultSelection, subagentParallelism, describeBenchmark, isCurrentDefault, ready })
+  registerTools(ctx, engine, refreshHosts, { readProviderProfiles, resolveApiKey, readDefaultSelection, subagentParallelism, describeBenchmark, canApplyProfile, ready })
   registerHttpBridge(ctx, engine, refreshHosts, config, {
     readProviderProfiles,
     resolveApiKey,
     readDefaultSelection,
     subagentParallelism,
     describeBenchmark,
-    isCurrentDefault,
+    canApplyProfile,
     ready,
     readOwnConfig,
     applyConfig,
+    targetsCache,
   })
 }
 
@@ -1708,7 +1779,7 @@ function benchmarkStatusText(row) {
 
 /** Agent-facing operations: inspect state and verify resolution. */
 function registerTools(ctx, engine, refreshHosts, providers) {
-  const { readProviderProfiles, resolveApiKey, readDefaultSelection, subagentParallelism, describeBenchmark = async () => ({ supported: true }), isCurrentDefault = () => true, ready } = providers
+  const { readProviderProfiles, resolveApiKey, readDefaultSelection, subagentParallelism, describeBenchmark = async () => ({ supported: true }), canApplyProfile = () => true, ready } = providers
   ctx.inject(['tools'], (toolsCtx) => {
     toolsCtx.effect(() => {
       const disposeState = toolsCtx.tools.register({
@@ -1900,9 +1971,11 @@ function registerTools(ctx, engine, refreshHosts, providers) {
             benchmark: {
               type: 'boolean',
               description:
-                'Measure stored candidates and recommend fast, stable throughput. Requires probe results; uses the default model for this host.',
+                'Measure stored candidates and recommend fast, stable throughput. Requires probe results; benchmarks the chosen provider and model (provider/model fall back to the DSH default selection, then the provider\'s first model).',
             },
             testOnly: { type: 'boolean', description: 'Default true: save measurements without changing the active address. Set false only when explicitly asked to apply the result.' },
+            provider: { type: 'string', description: 'Provider id to test; omitted means the DSH default provider.' },
+            model: { type: 'string', description: 'Model id to benchmark; omitted means the default model (or the provider\'s first model).' },
             message: {
               type: 'string',
               description: 'Test prompt for the benchmark. A short greeting produces too few tokens to time.',
@@ -1976,29 +2049,33 @@ function registerTools(ctx, engine, refreshHosts, providers) {
           const covered = engine.shouldPin(host)
           try {
             const selection = readDefaultSelection()
-            const profiles = [...readProviderProfiles().values()].filter((profile) => hostnameOf(profile.baseURL) === host)
-            const profile = profiles.find((entry) => entry.provider === selection?.provider) ?? profiles[0]
+            const requestedProvider = typeof args?.provider === 'string' && args.provider.trim() ? args.provider.trim() : undefined
+            const requestedModel = typeof args?.model === 'string' && args.model.trim() ? args.model.trim() : undefined
+            const allProfiles = readProviderProfiles()
+            const providerId = requestedProvider ?? selection?.provider
+            const profile = (providerId !== undefined ? allProfiles.get(providerId) : undefined)
+              ?? [...allProfiles.values()].find((entry) => hostnameOf(entry.baseURL) === host)
+            const model = requestedModel ?? (providerId === selection?.provider ? selection?.model : undefined) ?? profile?.models?.[0]
             if ((args?.probe || args?.benchmark) && engine.busy()) throw new Error('a measurement is already running')
             let outcome
             if (args?.benchmark === true) {
               if (!profile) throw new Error('no configured provider for this hostname')
-              const beforeKey = await describeBenchmark(profile)
-              if (!beforeKey.supported) throw new Error(beforeKey.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the default provider is not available for speed testing')
-              const model = selection?.provider === profile.provider ? selection.model : undefined
+              const beforeKey = await describeBenchmark(profile, model)
+              if (!beforeKey.supported) throw new Error(beforeKey.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the selected provider is not available for speed testing')
               if (!model) throw new Error('no model configured for this provider')
               const message = String(args?.message ?? '').trim()
               if (!message) throw new Error('message is required to benchmark')
               const options = { provider: profile, apiKey: await resolveBenchmarkKey(resolveApiKey, profile), message, model,
-                runs: 3, parallelism: typeof subagentParallelism === 'function' ? subagentParallelism() : subagentParallelism, testOnly: args?.testOnly !== false, canApply: () => isCurrentDefault(profile, model) }
-              const availability = await describeBenchmark(profile)
-              if (!availability.supported) throw new Error(availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the default provider is not available for speed testing')
-              if (!isCurrentDefault(profile, model)) throw new Error('default provider or model changed; retry with the current default')
+                runs: 3, parallelism: typeof subagentParallelism === 'function' ? subagentParallelism() : subagentParallelism, testOnly: args?.testOnly !== false, canApply: () => canApplyProfile(profile), reconcile: refreshHosts }
+              const availability = await describeBenchmark(profile, model)
+              if (!availability.supported) throw new Error(availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the selected provider is not available for speed testing')
+              if (!canApplyProfile(profile)) throw new Error('provider configuration changed; retry with the current settings')
               // No intermediate probe commit in the combined operation.
               outcome = args?.probe === true ? await engine.autoOptimize(host, options) : await engine.benchmark(host, options)
             } else if (args?.probe === true) {
               if (profile) {
-                const availability = await describeBenchmark(profile)
-                if (!availability.supported) throw new Error(availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the default provider is not available for speed testing')
+                const availability = await describeBenchmark(profile, model)
+                if (!availability.supported) throw new Error(availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the selected provider is not available for speed testing')
               }
               await engine.probeNow(host, profile)
             }
@@ -2077,7 +2154,7 @@ function registerTools(ctx, engine, refreshHosts, providers) {
 
 /** Settings panel bridge: state, probe, and cache reset over the Web server. */
 function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
-  const { readProviderProfiles, resolveApiKey, readDefaultSelection, subagentParallelism, readOwnConfig, applyConfig, describeBenchmark = async () => ({ supported: true }), isCurrentDefault = () => true, ready } = providers
+  const { readProviderProfiles, resolveApiKey, readDefaultSelection, subagentParallelism, readOwnConfig, applyConfig, describeBenchmark = async () => ({ supported: true }), canApplyProfile = () => true, ready, targetsCache = { value: null, signature: '' } } = providers
   const BASE = '/api/dsh-best-ip'
 
   ctx.inject(['webServer'], (webCtx) => {
@@ -2087,24 +2164,15 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
         res.end(JSON.stringify(body))
       }
 
-      // Trust rule for this administration route: the request must be
-      // same-origin, and must come from a loopback client. Requiring a browser
-      // session credential would tie the panel to one transport; requiring
-      // loopback keeps the rule narrow while working for the settings page.
-      const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1', 'localhost'])
-      const hostnameOfAuthority = (authority) => {
-        if (typeof authority !== 'string') return undefined
-        try {
-          return new URL(`http://${authority}`).hostname.replace(/^\[|\]$/g, '')
-        } catch {
-          return undefined
-        }
-      }
-      const isLoopbackAddress = (address) => {
-        if (typeof address !== 'string') return false
-        const clean = address.startsWith('::ffff:') ? address.slice(7) : address
-        return LOOPBACK.has(address) || (net.isIP(clean) === 4 && clean.startsWith('127.'))
-      }
+      // Trust rule for this administration route, adapted to DSH 0.3.x:
+      // the webServer now applies its default "required" auth policy to every
+      // registered route, so this handler only ever runs for a request the
+      // browser-session credential already admitted (the dispatch passed a
+      // authenticated Peer). The plugin's own 0.2.x loopback-only check
+      // therefore rejected legitimate LAN access to the panel (for example a
+    // GUI served through a LAN hostname/IP) with a self-inflicted 403.
+      // Here the plugin keeps only the same-origin / CSRF guard; session
+      // authentication stays the webServer's job.
       const allowed = (req) => {
         const host = req.headers?.host
         if (typeof host !== 'string') return false
@@ -2117,16 +2185,55 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
             return false
           }
         }
-        // The request reached a loopback listener from a loopback peer.
-        if (!isLoopbackAddress(req.socket?.remoteAddress)) return false
-        const hostName = hostnameOfAuthority(host)
-        if (hostName === undefined) return false
-        if (isLoopbackAddress(hostName) || hostName === 'localhost') return true
-        // A bound non-loopback host serving this panel: accept only when the
-        // socket really is that address, which keeps the check address-based
-        // rather than name-based.
-        const local = req.socket?.localAddress
-        return typeof local === 'string' && local === hostName
+        return true
+      }
+
+      /**
+       * Resolve the provider/model a request names. An omitted provider/model
+       * follows the DSH default selection; an explicit pair benchmarks any
+       * configured provider, which is what the panel's selector offers.
+       */
+      const resolveTarget = async (body, preloadedProfiles) => {
+        await ready?.()
+        const selection = readDefaultSelection()
+        const requestedProvider = typeof body?.provider === 'string' && body.provider.trim() ? body.provider.trim() : undefined
+        const requestedModel = typeof body?.model === 'string' && body.model.trim() ? body.model.trim() : undefined
+        const providerId = requestedProvider ?? selection?.provider
+        const profile = providerId !== undefined ? (preloadedProfiles ?? readProviderProfiles()).get(providerId) : undefined
+        // Explicit request, else the default selection when it names this
+        // provider, else the provider's first configured model. The agent tool
+        // has always used this fallback; HTTP shares it so every route resolves
+        // the same target.
+        const model = requestedModel ?? (providerId === selection?.provider ? selection?.model : undefined) ?? profile?.models?.[0]
+        return { selection, providerId, model, profile }
+      }
+
+      // Availability per provider runs credential probes, which are the slow
+      // part of /state: resolve all providers in parallel and memoize the list
+      // by a signature of their live configuration. A settings save that leaves
+      // provider config untouched reuses the cached list; a config change or a
+      // credential event invalidates the cache object shared from apply().
+      const targetSignature = (entries) => JSON.stringify(entries.map((profile) => [
+        profile.provider, profile.displayName ?? profile.provider, profile.baseURL ?? '',
+        profile.api ?? '', profile.apiKeyEnv ?? '', profile.credentialKey ?? '',
+        profile.models ?? [], profile.model ?? '', profile.benchmarkError ?? '',
+      ]))
+      const providerTargets = async (entries) => {
+        const profiles = entries ?? [...readProviderProfiles().values()]
+        const signature = targetSignature(profiles)
+        if (targetsCache.value !== null && targetsCache.signature === signature) return targetsCache.value
+        const list = await Promise.all(profiles.map(async (profile) => {
+          const availability = await describeBenchmark(profile, profile.model ?? profile.models?.[0]).catch(() => ({ supported: false, reasonCode: 'UNRESOLVED_AUTH' }))
+          return {
+            provider: profile.provider,
+            displayName: profile.displayName ?? profile.provider,
+            models: profile.models ?? [],
+            availability,
+          }
+        }))
+        targetsCache.signature = signature
+        targetsCache.value = list
+        return list
       }
 
       const readBody = async (req) => {
@@ -2151,7 +2258,22 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
           handler: async (req, res) => {
             if (!allowed(req)) return writeJson(res, 403, { ok: false, message: 'forbidden' })
             if (req.method !== 'POST') return writeJson(res, 405, { ok: false, message: 'method not allowed' })
-            await refreshHosts()
+            // Optional body selects which provider/model the availability
+            // report describes; without one, it describes the default target.
+            const body = await readBody(req)
+            // One profile enumeration (and one cached settings snapshot) serves
+            // both the target and the provider list for this read.
+            const liveProfiles = readProviderProfiles()
+            const { model: targetModel, profile: targetProfile } = await resolveTarget(body, liveProfiles)
+            // A read must not wait for DNS route re-evaluation; keep following
+            // the default provider asynchronously, as a settings change does.
+            void refreshHosts()
+            // Provider targets first: they probe every configured provider in
+            // parallel and fill the auth cache, so the target availability
+            // below is a cache hit in the common case.
+            const providers = await providerTargets([...liveProfiles.values()]).catch(() => [])
+            const benchmarkAvailability = await describeBenchmark(targetProfile, targetModel)
+              .catch(() => ({ supported: false, reasonCode: 'UNRESOLVED_AUTH' }))
             writeJson(res, 200, {
               ok: true,
               value: {
@@ -2162,7 +2284,9 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
                 // The panel shows only this provider and model, matching what a
                 // new session would use.
                 defaultSelection: readDefaultSelection(),
-                 benchmarkAvailability: await describeBenchmark(readProviderProfiles().get(readDefaultSelection()?.provider)),
+                benchmarkAvailability,
+                // Provider/model targets for the panel's selector.
+                providers,
                 benchmarkMessage: config.benchmarkMessage,
                 benchmarkRuns: config.benchmarkRuns,
                 benchmarkMaxTokens: BENCHMARK_MAX_TOKENS,
@@ -2186,26 +2310,22 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
             if (body === null || typeof body !== 'object' || Array.isArray(body)) return writeJson(res, 400, { ok: false, message: 'a JSON object body is required' })
             if (body.maxBenchmarkIps !== undefined && !isBenchmarkIpLimit(body.maxBenchmarkIps)) return writeJson(res, 400, { ok: false, message: 'maxBenchmarkIps must be a non-negative safe integer (0 = all)' })
             const maxBenchmarkIps = body.maxBenchmarkIps === undefined ? config.maxBenchmarkIps : body.maxBenchmarkIps
-            await ready?.()
-            const selection = readDefaultSelection()
-            const providerId = String(selection?.provider ?? '').trim()
-            if ((body?.provider !== undefined && body.provider !== providerId) || (body?.model !== undefined && body.model !== selection?.model)) return writeJson(res, 409, { ok: false, message: 'default provider or model changed; refresh the panel before testing' })
-            if (providerId.length === 0) {
-              return writeJson(res, 400, { ok: false, message: 'no default provider is configured' })
+            const { providerId, model, profile } = await resolveTarget(body)
+            if (!providerId) {
+              return writeJson(res, 400, { ok: false, message: 'no provider is configured; select one in the panel or set a default provider' })
             }
-            const profile = readProviderProfiles().get(providerId)
             if (profile === undefined) {
               return writeJson(res, 400, {
                 ok: false,
                 message: `provider "${providerId}" is not a configured route with a baseURL`,
               })
             }
-            const availability = await describeBenchmark(profile)
-            if (!availability.supported) return writeJson(res, 200, { ok: false, reasonCode: availability.reasonCode, message: availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the default provider is not available for speed testing' })
+            const availability = await describeBenchmark(profile, model)
+            if (!availability.supported) return writeJson(res, 200, { ok: false, reasonCode: availability.reasonCode, message: availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the selected provider is not available for speed testing' })
             const host = hostnameOf(profile.baseURL)
             if (host === undefined) return writeJson(res, 400, { ok: false, message: 'this provider has no usable baseURL' })
-            const model = String(selection?.model ?? '').trim()
-            if (model.length === 0) {
+            const modelId = String(model ?? '').trim()
+            if (modelId.length === 0) {
               return writeJson(res, 400, { ok: false, message: 'no model is available for this provider' })
             }
             const message = String(body?.message ?? config.benchmarkMessage).trim()
@@ -2223,9 +2343,9 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
             } catch (error) {
               return writeJson(res, 200, { ok: false, message: `${error?.message ?? String(error)}` })
             }
-            const latestAvailability = await describeBenchmark(profile)
-            if (!latestAvailability.supported) return writeJson(res, 200, { ok: false, reasonCode: latestAvailability.reasonCode, message: latestAvailability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the default provider is not available for speed testing' })
-            if (!isCurrentDefault(profile, model)) return writeJson(res, 409, { ok: false, message: 'default provider or model changed; refresh the panel before testing' })
+            const latestAvailability = await describeBenchmark(profile, modelId)
+            if (!latestAvailability.supported) return writeJson(res, 200, { ok: false, reasonCode: latestAvailability.reasonCode, message: latestAvailability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the selected provider is not available for speed testing' })
+            if (!canApplyProfile(profile)) return writeJson(res, 409, { ok: false, message: 'provider configuration changed; refresh the panel before testing' })
             if (engine.busy()) return writeJson(res, 409, { ok: false, message: 'a measurement is already running' })
             const report = engine.beginProgress(host)
             report({ kind: 'auto' })
@@ -2236,14 +2356,15 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
                   {
                     provider: profile,
                     apiKey,
-                    canApply: () => isCurrentDefault(profile, model),
+                    canApply: () => canApplyProfile(profile),
                     message,
-                    model,
+                    model: modelId,
                     runs: config.benchmarkRuns,
                     maxBenchmarkIps,
                     maxTokens: BENCHMARK_MAX_TOKENS,
                     testOnly: body?.testOnly !== false,
                     parallelism: typeof subagentParallelism === 'function' ? subagentParallelism() : subagentParallelism,
+                    reconcile: refreshHosts,
                   },
                   report,
                 )
@@ -2299,20 +2420,18 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
             if (req.method !== 'POST') return writeJson(res, 405, { ok: false, message: 'method not allowed' })
             const body = await readBody(req)
             if (body === null || typeof body !== 'object' || Array.isArray(body)) return writeJson(res, 400, { ok: false, message: 'a JSON object body is required' })
-            await ready?.()
-            const selection = readDefaultSelection()
-            const providerId = String(selection?.provider ?? '').trim()
-            if ((body?.provider !== undefined && body.provider !== providerId) || (body?.model !== undefined && body.model !== selection?.model)) return writeJson(res, 409, { ok: false, message: 'default provider or model changed; refresh the panel before testing' })
-            const profile = readProviderProfiles().get(providerId)
-            if (profile === undefined) {
-              return writeJson(res, 400, { ok: false, message: `provider "${providerId}" is not a configured route` })
+            const { model, profile } = await resolveTarget(body)
+            const providerId = String(profile?.provider ?? '')
+            const profileReady = profile
+            if (!profileReady) {
+              return writeJson(res, 400, { ok: false, message: `provider "${body?.provider ?? ''}" is not a configured route` })
             }
-            const availability = await describeBenchmark(profile)
-            if (!availability.supported) return writeJson(res, 200, { ok: false, reasonCode: availability.reasonCode, message: availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the default provider is not available for speed testing' })
-            const host = hostnameOf(profile.baseURL)
+            const availability = await describeBenchmark(profileReady, model)
+            if (!availability.supported) return writeJson(res, 200, { ok: false, reasonCode: availability.reasonCode, message: availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the selected provider is not available for speed testing' })
+            const host = hostnameOf(profileReady.baseURL)
             if (host === undefined) return writeJson(res, 400, { ok: false, message: 'this provider has no usable baseURL' })
-            const model = String(selection?.model ?? '').trim()
-            if (model.length === 0) return writeJson(res, 400, { ok: false, message: 'no model is available' })
+            const modelId = String(model ?? '').trim()
+            if (modelId.length === 0) return writeJson(res, 400, { ok: false, message: 'no model is available' })
             const message = String(body?.message ?? config.benchmarkMessage).trim()
             if (message.length === 0) return writeJson(res, 400, { ok: false, message: 'a test message is required' })
             if (engine.busy()) {
@@ -2323,13 +2442,12 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
             // left or what the earlier ones measured.
             let apiKey
             try {
-              apiKey = await resolveBenchmarkKey(resolveApiKey, profile)
+              apiKey = await resolveBenchmarkKey(resolveApiKey, profileReady)
             } catch (error) {
               return writeJson(res, 200, { ok: false, message: `${error?.message ?? String(error)}` })
             }
-            const latestAvailability = await describeBenchmark(profile)
-            if (!latestAvailability.supported) return writeJson(res, 200, { ok: false, reasonCode: latestAvailability.reasonCode, message: latestAvailability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the default provider is not available for speed testing' })
-            if (!isCurrentDefault(profile, model)) return writeJson(res, 409, { ok: false, message: 'default provider or model changed; refresh the panel before testing' })
+            const latestAvailability = await describeBenchmark(profileReady, modelId)
+            if (!latestAvailability.supported) return writeJson(res, 200, { ok: false, reasonCode: latestAvailability.reasonCode, message: latestAvailability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the selected provider is not available for speed testing' })
             if (engine.busy()) return writeJson(res, 409, { ok: false, message: 'a measurement is already running' })
             const report = engine.beginProgress(host)
             const runs = 3
@@ -2338,17 +2456,17 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
               stage: 'timing',
               timing: 0,
               timingTotal: runs,
-              address: engine.activeAddressFor(host),
+              address: engine.currentAddress(host, profileReady.provider),
               rows: [],
             })
             const job = (async () => {
               try {
                 const result = await engine.timeSelected(host, {
-                  provider: profile,
+                  provider: profileReady,
                   apiKey,
-                  canApply: () => isCurrentDefault(profile, model),
+                  canApply: () => canApplyProfile(profileReady),
                   message,
-                  model,
+                  model: modelId,
                   runs,
                   report,
                 })
@@ -2363,7 +2481,7 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
               }
             })()
             job.catch(() => {})
-            writeJson(res, 202, { ok: true, value: { started: true, host, runs, ip: engine.activeAddressFor(host), runId: engine.progress()?.runId } })
+            writeJson(res, 202, { ok: true, value: { started: true, host, runs, ip: engine.currentAddress(host, profileReady.provider), runId: engine.progress()?.runId } })
           },
         },
         {
@@ -2380,14 +2498,14 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
             if (body === null || typeof body !== 'object' || Array.isArray(body)) return writeJson(res, 400, { ok: false, message: 'a JSON object body is required' })
             const host = String(body?.host ?? '').trim().toLowerCase()
             if (host.length === 0) return writeJson(res, 400, { ok: false, message: 'host is required' })
-            await ready?.()
-            const selection = readDefaultSelection()
-            const provider = readProviderProfiles().get(String(body?.provider ?? selection?.provider ?? ''))
-            const availability = await describeBenchmark(provider)
-            if (!provider || !availability.supported) return writeJson(res, 200, { ok: false, reasonCode: availability.reasonCode, message: availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the default provider is not available for speed testing' })
-            if (!isCurrentDefault(provider, selection?.model) || hostnameOf(provider.baseURL) !== host) return writeJson(res, 409, { ok: false, message: 'the probe target must match the current default provider' })
+            const { model, profile } = await resolveTarget({ provider: body?.provider, model: body?.model })
+            const availability = await describeBenchmark(profile, model)
+            if (!profile || !availability.supported) return writeJson(res, 200, { ok: false, reasonCode: availability.reasonCode, message: availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the selected provider is not available for speed testing' })
+            if (hostnameOf(profile.baseURL) !== host) return writeJson(res, 409, { ok: false, message: 'the probe target must match the provider baseURL' })
             try {
-              const result = await engine.probeNow(host, provider)
+              // Carry the resolved model into the stored probe context instead of
+              // falling back to the provider's first model.
+              const result = await engine.probeNow(host, { ...profile, model })
               writeJson(res, 200, { ok: true, value: { host, result, findings: engine.findings() } })
             } catch (error) {
               writeJson(res, 200, { ok: false, message: `${error?.message ?? String(error)}` })
@@ -2407,34 +2525,32 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
             if (body === null || typeof body !== 'object' || Array.isArray(body)) return writeJson(res, 400, { ok: false, message: 'a JSON object body is required' })
             const host = String(body?.host ?? '').trim().toLowerCase()
             if (host.length === 0) return writeJson(res, 400, { ok: false, message: 'host is required' })
-            await ready?.()
-            const selection = readDefaultSelection()
-            if ((body?.provider !== undefined && body.provider !== selection?.provider) || (body?.model !== undefined && body.model !== selection?.model)) return writeJson(res, 409, { ok: false, message: 'default provider or model changed; refresh the panel before testing' })
-            const profile = readProviderProfiles().get(selection?.provider)
+            const { model: defaultModel, profile } = await resolveTarget(body)
             if (profile === undefined) {
               return writeJson(res, 400, { ok: false, message: `unknown provider "${body?.provider ?? ''}"` })
             }
-            const availability = await describeBenchmark(profile)
-            if (!availability.supported) return writeJson(res, 200, { ok: false, reasonCode: availability.reasonCode, message: availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the default provider is not available for speed testing' })
+            const availability = await describeBenchmark(profile, defaultModel)
+            if (!availability.supported) return writeJson(res, 200, { ok: false, reasonCode: availability.reasonCode, message: availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the selected provider is not available for speed testing' })
             const message = String(body?.message ?? '').trim()
             if (message.length === 0) return writeJson(res, 400, { ok: false, message: 'message is required' })
-            const model = String(selection?.model ?? '').trim()
-            if (model === undefined) return writeJson(res, 400, { ok: false, message: 'no model configured for this provider' })
+            const model = String(defaultModel ?? '').trim()
+            if (model.length === 0) return writeJson(res, 400, { ok: false, message: 'no model configured for this provider' })
             try {
               const apiKey = await resolveBenchmarkKey(resolveApiKey, profile)
-              const latestAvailability = await describeBenchmark(profile)
-              if (!latestAvailability.supported) return writeJson(res, 200, { ok: false, reasonCode: latestAvailability.reasonCode, message: latestAvailability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the default provider is not available for speed testing' })
-              if (!isCurrentDefault(profile, model)) return writeJson(res, 409, { ok: false, message: 'default provider or model changed; refresh the panel before testing' })
+              const latestAvailability = await describeBenchmark(profile, model)
+              if (!latestAvailability.supported) return writeJson(res, 200, { ok: false, reasonCode: latestAvailability.reasonCode, message: latestAvailability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'the selected provider is not available for speed testing' })
+              if (!canApplyProfile(profile)) return writeJson(res, 409, { ok: false, message: 'provider configuration changed; refresh the panel before testing' })
               const result = await engine.benchmark(host, {
                 provider: profile,
                 apiKey,
-                canApply: () => isCurrentDefault(profile, model),
+                canApply: () => canApplyProfile(profile),
                 message,
                 model,
                 maxTokens: Number.isFinite(body?.maxTokens) ? body.maxTokens : BENCHMARK_MAX_TOKENS,
                 runs: Number.isFinite(body?.runs) ? Math.min(Math.max(body.runs, 1), 5) : 3,
                 parallelism: typeof subagentParallelism === 'function' ? subagentParallelism() : subagentParallelism,
                 testOnly: body?.testOnly !== false,
+                reconcile: refreshHosts,
               })
               writeJson(res, 200, { ok: true, value: { host, result, findings: engine.findings() } })
             } catch (error) {
@@ -2458,14 +2574,20 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
               return writeJson(res, 400, { ok: false, message: 'host and ip are required' })
             }
             await ready?.()
-            const selection = readDefaultSelection()
-            if (body?.provider !== undefined && body.provider !== selection?.provider) return writeJson(res, 409, { ok: false, message: 'default provider changed; refresh the panel' })
-            const profile = readProviderProfiles().get(selection?.provider)
-            const availability = await describeBenchmark(profile)
-            if (!profile || hostnameOf(profile.baseURL) !== host || !availability.supported) return writeJson(res, 400, { ok: false, message: availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'this address is not available for the current default provider' })
+            const { providerId, model, profile } = await resolveTarget({ provider: body?.provider })
+            const availability = await describeBenchmark(profile, model)
+            if (profile === undefined) return writeJson(res, 400, { ok: false, message: availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : `provider "${providerId ?? ''}" is not available` })
+            if (hostnameOf(profile.baseURL) !== host || !availability.supported) return writeJson(res, 400, { ok: false, message: availability.reasonCode === 'OAUTH_UNSUPPORTED' ? 'OAuth providers are not supported for speed testing yet' : 'this address is not available for the selected provider' })
+            // Selecting an address is the explicit apply action; `testOnly` is
+            // accepted only as an explicit refusal, never as a silent default.
+            if (body?.testOnly === true) return writeJson(res, 400, { ok: false, message: 'test-only mode cannot apply an address' })
             try {
-              if (!isCurrentDefault(profile, selection?.model)) return writeJson(res, 409, { ok: false, message: 'default provider or model changed; refresh the panel' })
-              const result = engine.select(host, ip, { provider: profile.provider, testOnly: body?.testOnly !== false })
+              if (!canApplyProfile(profile)) return writeJson(res, 409, { ok: false, message: 'provider configuration changed; refresh the panel' })
+              const result = engine.select(host, ip, { provider: profile.provider, testOnly: false })
+              // Bind the host for the selected provider before answering, so the
+              // reported `applied` flag matches what the DNS lookup will do.
+              await refreshHosts()
+              result.applied = engine.activeAddressFor(host) === ip
               writeJson(res, 200, { ok: true, value: { host, result, findings: engine.findings() } })
             } catch (error) {
               writeJson(res, 200, { ok: false, message: `${error?.message ?? String(error)}` })
@@ -2486,8 +2608,13 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
               ? body.host.trim().toLowerCase()
               : undefined
             if (host === undefined) return writeJson(res, 400, { ok: false, message: 'an explicit host is required' })
-            if (body?.testOnly !== false) return writeJson(res, 400, { ok: false, message: 'test-only mode cannot clear the active address' })
+            // Forgetting clears the stored address; `testOnly` is accepted
+            // only as an explicit refusal, not as a silent default.
+            if (body?.testOnly === true) return writeJson(res, 400, { ok: false, message: 'test-only mode cannot clear the active address' })
             const saveError = engine.forget(host, body?.provider)
+            // Remove the provider's host binding before answering so DNS
+            // routing already reflects the cleared selection.
+            await refreshHosts()
             writeJson(res, 200, { ok: true, value: { forgot: host ?? '*', saveError, findings: engine.findings() } })
           },
         },
@@ -2547,9 +2674,6 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
             if (engine.busy()) return writeJson(res, 409, { ok: false, message: 'a measurement is already running' })
             const body = await readBody(req)
             if (body === null || typeof body !== 'object' || Array.isArray(body)) return writeJson(res, 400, { ok: false, message: 'a JSON object body is required' })
-            if (body === undefined || body === null || typeof body !== 'object') {
-              return writeJson(res, 400, { ok: false, message: 'malformed JSON body' })
-            }
             if (body.maxBenchmarkIps !== undefined && !isBenchmarkIpLimit(body.maxBenchmarkIps)) return writeJson(res, 400, { ok: false, message: 'maxBenchmarkIps must be a non-negative safe integer (0 = all)' })
             if (body.benchmarkTimeoutMs !== undefined && !isBenchmarkTimeout(body.benchmarkTimeoutMs)) return writeJson(res, 400, { ok: false, message: 'benchmarkTimeoutMs must be an integer from 1000 to 300000 milliseconds' })
             if (body.adaptiveBenchmarkTimeout !== undefined && typeof body.adaptiveBenchmarkTimeout !== 'boolean') return writeJson(res, 400, { ok: false, message: 'adaptiveBenchmarkTimeout must be a boolean' })
@@ -2558,7 +2682,7 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
             if (editor === undefined) {
               return writeJson(res, 409, { ok: false, message: 'the config editor is unavailable in this profile' })
             }
-            const entry = editor.entries().find((candidate) => candidate.options?.id === 'dsh-best-ip')
+            const entry = editor.entries().find(isOwnEntry)
             if (entry === undefined) {
               return writeJson(res, 409, { ok: false, message: 'the dsh-best-ip entry is not active' })
             }
@@ -2613,46 +2737,25 @@ function registerHttpBridge(ctx, engine, refreshHosts, config, providers) {
           },
         },
         {
-          // The provider list comes from the adapter's configurable-provider
-          // directory, so the panel offers what this profile actually has
-          // instead of a hard-coded set.
+          // The provider list comes from the configured pi-ai rows
+          // (readProviderProfiles), so it matches the panel's selector and has
+          // what this profile actually configured, not the adapter directory.
           kind: 'exact',
           path: `${BASE}/providers`,
           handler: async (req, res) => {
             if (!allowed(req)) return writeJson(res, 403, { ok: false, message: 'forbidden' })
             if (req.method !== 'POST') return writeJson(res, 405, { ok: false, message: 'method not allowed' })
             const list = []
-            // Models come from the provider's own profile, not from the adapter
-            // directory: the benchmark needs the exact ids this route is
-            // configured with, and a catalog entry may not carry them.
-            const profiles = readProviderProfiles()
-            const llm = ctx.get('llm')
-            if (llm !== undefined && typeof llm.listConfigurableProviders === 'function') {
-              try {
-                for (const provider of await llm.listConfigurableProviders()) {
-                  list.push({
-                    provider: provider.provider,
-                    displayName: provider.displayName ?? provider.provider,
-                    baseURL: typeof provider.defaultBaseURL === 'string' ? provider.defaultBaseURL : '',
-                    models: profiles.get(provider.provider)?.models ?? [],
-                  })
-                }
-              } catch (error) {
-                ctx.logger?.warn('dsh-best-ip: could not list providers')
-              }
-            }
-            // A configured provider that the adapter directory does not report
-            // must still be selectable, or the panel would hide the only route
-            // this profile actually uses.
-            for (const [id, profile] of profiles) {
-              if (!list.some((entry) => entry.provider === id)) {
-                list.push({
-                  provider: id,
-                  displayName: profile.displayName ?? id,
-                  baseURL: profile.baseURL,
-                  models: profile.models,
-                })
-              }
+            // Only providers actually configured in this profile — the same
+            // enumeration the panel's selector uses — not the whole adapter
+            // catalog. Models come from each provider's own profile.
+            for (const profile of readProviderProfiles().values()) {
+              list.push({
+                provider: profile.provider,
+                displayName: profile.displayName ?? profile.provider,
+                baseURL: typeof profile.baseURL === 'string' ? profile.baseURL : '',
+                models: profile.models ?? [],
+              })
             }
             writeJson(res, 200, { ok: true, value: { providers: list } })
           },
