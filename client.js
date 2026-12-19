@@ -12,31 +12,32 @@ window.__ModuleLoader__.load({
       meta: {
         title: 'Model Node Optimizer',
         description:
-          'Benchmark the current default model API and pick the fastest, most stable resolved IP node, optionally applying it.',
+          'Benchmark the API of any configured provider and model, and pick the fastest, most stable resolved IP node, optionally applying it.',
       },
       section: 'Model Node Optimizer',
       title: 'Model Node Optimizer',
-      subtitle: 'Benchmark the current default model API and pick the fastest, most stable resolved IP node, optionally applying it.',
+      subtitle: 'Benchmark the API of the selected provider and model, and pick the fastest, most stable resolved IP node, optionally applying it.',
       enabled: 'Enabled',
-      enabledHint: 'When off, every request uses the system resolver again.',
-      defaultModel: 'Default model',
+      enabledHint: 'When off, requests use system DNS again.',
+      defaultModel: 'DSH default model',
       noDefault: 'DSH has no default model selected yet.',
+      targetProvider: 'Provider',
+      targetModel: 'Model',
       benchmarkUnavailable: 'Speed testing is unavailable: {reason}',
-      benchmarkReasons: { OAUTH_UNSUPPORTED: 'OAuth providers are not supported yet; choose a default provider using an API key', UNSUPPORTED_ADAPTER: 'this model adapter is not supported', UNRESOLVED_ENDPOINT: 'the default model endpoint/protocol could not be resolved', UNSUPPORTED_PROTOCOL: 'only Chat Completions, Responses and Anthropic Messages are supported', HTTPS_REQUIRED: 'an HTTPS endpoint is required', DYNAMIC_ENDPOINT: 'native authentication may replace the configured endpoint', NO_DEFAULT_MODEL: 'select a DSH default model first', NO_DEFAULT_PROVIDER: 'select a DSH default provider first', UNRESOLVED_AUTH: 'the native authentication mode cannot be safely used as an API key', MISSING_CREDENTIAL: 'configure an API key for the default provider', UNKNOWN_MODEL: 'the selected default model is no longer available in this provider', NO_ACTIVE_PROVIDER: 'the default provider is not registered/enabled', PROVIDER_ERROR: 'the default provider configuration has an error' },
+      benchmarkReasons: { OAUTH_UNSUPPORTED: 'OAuth providers are not supported yet; choose a default provider using an API key', NO_MODEL: 'choose a model to test', UNSUPPORTED_ADAPTER: 'this model adapter is not supported', UNRESOLVED_ENDPOINT: 'the default model endpoint/protocol could not be resolved', UNSUPPORTED_PROTOCOL: 'only Chat Completions, Responses and Anthropic Messages are supported', HTTPS_REQUIRED: 'an HTTPS endpoint is required', DYNAMIC_ENDPOINT: 'native authentication may replace the configured endpoint', NO_DEFAULT_MODEL: 'select a DSH default model first', NO_DEFAULT_PROVIDER: 'select a DSH default provider first', UNRESOLVED_AUTH: 'the native authentication mode cannot be safely used as an API key', MISSING_CREDENTIAL: 'configure an API key for the default provider', UNKNOWN_MODEL: 'this model is not configured for the selected provider', NO_ACTIVE_PROVIDER: 'the default provider is not registered/enabled', PROVIDER_ERROR: 'the default provider configuration has an error' },
       autoTest: 'Auto speed test',
       autoTestAndApply: 'Auto speed test and apply',
       testing: 'Testing…',
       testingAndApply: 'Testing and applying…',
       autoTestTitle: 'Test and recommend only; keep the current address unchanged.',
       autoApplyTitle: 'Apply the recommended address after successful testing. Keep the current address on failure.',
-      speedTest: 'Automatic speed test',
-      speedTestHint:
-        'Discover addresses, reserve one slot for the previously selected IP, then fill the remaining slots by lowest ping (all by default) over 3 rounds by default. Rank by capped harmonic speed, lower-quartile speed, actual success rate and measurement confidence; skipped requests do not count as failures.',
+      speedTest: 'Speed test and recommendation',
+      speedTestHint: 'Discovers available addresses, then benchmarks the candidates with real requests.',
       maxBenchmarkIps: 'Maximum test IPs',
       benchmarkIpLimitAll: 'All',
       benchmarkIpLimitCustom: 'Custom',
       benchmarkIpLimitCount: '{count} IPs',
-      benchmarkIpLimitHint: 'Only limits speed tests, not discovery. The current choice applies to both buttons; save to remember it.',
+      benchmarkIpLimitHint: 'Limits how many IPs are speed-tested; discovery still checks all candidates.',
       benchmarkIpLimitInvalid: 'Enter a positive whole number of IPs.',
       benchmarkCostAllSummary: 'All: up to about {compactTotalEn} tokens',
       benchmarkCostLimitSummary: '{count} IPs: up to about {compactTotalEn} tokens',
@@ -74,19 +75,19 @@ window.__ModuleLoader__.load({
       tokens: 'Tokens',
       edge: 'Edge',
       inUse: 'In use',
-      use: 'Apply this address',
+      use: 'Apply',
       untested: 'not timed',
       unusable: 'unusable',
       applies: 'Applied: best speed-and-stability score in this run.',
-      actionsHint: '“Auto speed test” only recommends; “Auto speed test and apply” also changes the selected IP after success. Both cost API tokens.',
+      actionsHint: 'Both buttons cost API tokens. “Auto speed test” only recommends; “Auto speed test and apply” switches the address after success.',
       previewDone: 'Test complete. Recommendation: {ip}. Current address unchanged.',
       defaultChangedHint: 'The DSH default provider/model changed. Samples were saved, but no address was applied.',
       recommended: 'Recommended',
       systemDns: 'System DNS',
-      resultHint: 'V2 scores rank first; provisional scores need at least 2 reliable samples for recommendation. ⚠ retains raw TPS: high values may be capped, not failed. Skipped nodes are eliminated; legacy records need a retest.',
-      score: 'Composite score',
-      scoreHint: '100 × (80% capped harmonic TPS + 20% capped Q25) / median node harmonic TPS × actual success rate² × measurement confidence. Confidence = reliable/successful requests × min(1, reliable runs/2). Unstarted, skipped and cancelled requests are not failures.',
-      provisional: 'Provisional',
+      resultHint: 'V2 scores rank first; provisional scores need at least 2 reliable samples for recommendation. Skipped nodes are eliminated; legacy records need a retest.',
+      score: 'Relative score',
+      scoreHint: 'Relative score: the median node is 100. 100 × (80% capped harmonic TPS + 20% capped Q25) ÷ median node harmonic TPS × actual success rate² × measurement confidence. Confidence = reliable/successful requests × min(1, reliable runs/2). Unstarted, skipped and cancelled requests are not failures.',
+      provisional: 'Preliminary',
       confirmed: 'Confirmed',
       eliminated: 'Eliminated / skipped',
       legacyRecord: 'Legacy record; retest required',
@@ -122,8 +123,29 @@ window.__ModuleLoader__.load({
       samplesInsufficient: 'insufficient reliable samples',
       reliableSamples: 'reliable',
       sampleReasons: { 'transport-error': 'request failed', cancelled: 'cancelled', unmeasurable: 'invalid usage/timing', 'insufficient-tokens': 'fewer than 32 output tokens', 'missing-decode-window': 'missing decode duration', 'invalid-decode-window': 'invalid decode duration', 'insufficient-decode-window': 'decode window below 200 ms', 'high-outlier': 'legacy high-outlier flag; retest with scoring v2', 'high-capped': 'raw high TPS retained; only its scoring value is capped, not a request failure', 'low-tail': 'slow sample retained in scoring' },
+      selectedSourceManual: 'manual choice',
+      selectedSourceBenchmark: 'applied by speed test',
+      selectedSourceRtt: 'lowest latency',
+      selectedSourceNone: 'not selected',
+      forgetConfirm: 'Restore system DNS for this host?',
+      forgetConfirmHint: 'The saved selection is cleared and traffic uses the system resolver again.',
+      forgetYes: 'Clear and restore DNS',
+      forgetNo: 'Cancel',
+      forgotten: 'Cleared. Requests to this host use system DNS again.',
+      appliedHint: 'Applied {ip}. Requests to this host now use that address.',
+      confirmApply: 'Confirm',
+      cancelApply: 'Cancel',
+      applyConfirmTitle: 'Use {ip} for this host?',
+      untestedAction: 'Not timed',
+      fewSamples: 'Few samples',
+      volatileSamples: 'High variance',
+      eliminatedAction: 'Eliminated',
+      showAllRows: 'Show all {count} addresses',
+      hideAllRows: 'Show top 10 only',
+      rowsCount: '{shown} of {count} shown',
       forget: 'Clear and restore system DNS',
       probedAgo: 'measured {age} ago',
+      probedOnlyAgo: 'probed {age} ago',
       never: 'never',
       seconds: 's',
       minutes: 'min',
@@ -132,11 +154,32 @@ window.__ModuleLoader__.load({
       messageHint:
         'Longer output measures throughput more reliably. A greeting produces too few tokens to time.',
       save: 'Save',
+      saveAll: 'Save all changes',
       saving: 'Saving…',
       discard: 'Discard',
       saved: 'Saved.',
       saveFailed: 'Save failed',
       loadFailed: 'Could not read plugin state',
+      loadingState: 'Loading plugin state…',
+      retry: 'Try again',
+      loadAuthExpired: 'Your session has expired or cannot access this plugin. Refresh the page or sign in again, then retry.',
+      loadNetworkError: 'Could not reach DSH. Check that the server is still running, then try again.',
+      loadUnavailable: 'The plugin endpoint is unavailable. Check that dsh-best-ip is enabled, then retry.',
+      loadServerError: 'The plugin returned HTTP {status}. Try again in a moment.',
+      loadHttpError: 'The plugin request failed (HTTP {status}).',
+      details: 'Details',
+      hideDetails: 'Hide details',
+      benchmarkIpLimitPlaceholder: 'e.g. 20',
+      dnsDraftHint: 'DNS servers and switches below are a draft; click Save to apply them.',
+      serversDraft: 'DNS servers (save to apply)',
+      showRawResolvers: 'Show raw resolver results',
+      hideRawResolvers: 'Hide raw resolver results',
+      resolversSummary: '{total} resolvers: {returned} returned addresses; {same} returned the same set; {failed} failed or timed out.',
+      resolverTimeout: 'timed out',
+      resolverRefused: 'connection refused',
+      resolverNoAnswer: 'no answer',
+      resolverQueryFailed: 'query failed',
+      untestedProviderHint: 'No speed test yet for this domain. Press “Auto speed test” above to measure {host}.',
       advanced: 'Advanced',
       servers: 'DNS servers',
       serversHint:
@@ -167,34 +210,35 @@ window.__ModuleLoader__.load({
     const zh = {
       meta: {
         title: '模型节点优选',
-        description: '为当前默认模型实测 API 速度，自动选出最快且最稳定的解析 IP 节点，并按需应用。',
+        description: '为所选供应商和模型实测 API 速度，自动选出最快且最稳定的解析 IP 节点，并按需应用。',
       },
       section: '模型节点优选',
       title: '模型节点优选',
-      subtitle: '为当前默认模型实测 API 速度，自动选出最快且最稳定的解析 IP 节点，并按需应用。',
+      subtitle: '为所选供应商和模型实测 API 速度，自动选出最快且最稳定的解析 IP 节点，并按需应用。',
       enabled: '启用',
-      enabledHint: '关闭后所有请求重新使用系统解析器。',
-      defaultModel: '默认模型',
+      enabledHint: '关闭后改用系统解析器。',
+      defaultModel: 'DSH 默认模型',
       noDefault: 'DSH 还没有选择默认模型。',
+      targetProvider: '供应商',
+      targetModel: '模型',
       benchmarkUnavailable: '暂不能测速：{reason}',
-      benchmarkReasons: { OAUTH_UNSUPPORTED: '暂不支持 OAuth 供应商，请选择使用 API Key 的默认供应商', UNSUPPORTED_ADAPTER: '暂不支持此模型适配器', UNRESOLVED_ENDPOINT: '无法确定默认模型的 API 地址或协议', UNSUPPORTED_PROTOCOL: '仅支持 Chat Completions、Responses 和 Anthropic Messages', HTTPS_REQUIRED: '需要 HTTPS API 地址', DYNAMIC_ENDPOINT: '原生身份验证可能动态改变 API 地址', NO_DEFAULT_MODEL: '请先选择 DSH 默认模型', NO_DEFAULT_PROVIDER: '请先选择 DSH 默认供应商', UNRESOLVED_AUTH: '无法安全地将当前原生身份验证用于 API Key 测速', MISSING_CREDENTIAL: '请为默认供应商配置 API Key', UNKNOWN_MODEL: '所选默认模型已不在该供应商的模型列表中', NO_ACTIVE_PROVIDER: '默认供应商尚未启用或注册', PROVIDER_ERROR: '默认供应商配置存在错误' },
+      benchmarkReasons: { OAUTH_UNSUPPORTED: '暂不支持 OAuth 供应商，请选择使用 API Key 的默认供应商', NO_MODEL: '请选择要测速的模型', UNSUPPORTED_ADAPTER: '暂不支持此模型适配器', UNRESOLVED_ENDPOINT: '无法确定默认模型的 API 地址或协议', UNSUPPORTED_PROTOCOL: '仅支持 Chat Completions、Responses 和 Anthropic Messages', HTTPS_REQUIRED: '需要 HTTPS API 地址', DYNAMIC_ENDPOINT: '原生身份验证可能动态改变 API 地址', NO_DEFAULT_MODEL: '请先选择 DSH 默认模型', NO_DEFAULT_PROVIDER: '请先选择 DSH 默认供应商', UNRESOLVED_AUTH: '无法安全地将当前原生身份验证用于 API Key 测速', MISSING_CREDENTIAL: '请为默认供应商配置 API Key', UNKNOWN_MODEL: '该模型不在所选供应商的模型列表中', NO_ACTIVE_PROVIDER: '默认供应商尚未启用或注册', PROVIDER_ERROR: '默认供应商配置存在错误' },
       autoTest: '自动测速',
       autoTestAndApply: '自动测速并应用',
       testing: '测速中…',
       testingAndApply: '测速并应用中…',
       autoTestTitle: '仅测速并推荐，不改变当前地址。',
       autoApplyTitle: '测速成功后应用推荐地址；失败保留当前地址。',
-      speedTest: '自动测速',
-      speedTestHint:
-        '先发现地址，优先为上次已选 IP 保留一个测速名额，其余按 ping 从低到高选取（默认全部），按轮次测速（默认 3 轮）；综合封顶调和速度、低四分位速度、实际成功率和测量可信度评分，跳过的请求不算失败。',
+      speedTest: '测速与推荐',
+      speedTestHint: '发现可用地址后，对候选地址发送真实请求测速。',
       maxBenchmarkIps: '最大测速 IP 数',
       benchmarkIpLimitAll: '全部',
       benchmarkIpLimitCustom: '任意（自定义）',
       benchmarkIpLimitCount: '{count} 个',
-      benchmarkIpLimitHint: '只限制测速，不减少地址探测。两个按钮均使用当前选择；保存后记住此设置。',
+      benchmarkIpLimitHint: '只限制测速数量，地址发现仍会检查全部候选。',
       benchmarkIpLimitInvalid: '请输入正整数 IP 数量。',
-      benchmarkCostAllSummary: '全部最多约{compactTotal} token',
-      benchmarkCostLimitSummary: '{count} 个最多约{compactTotal} token',
+      benchmarkCostAllSummary: '全部最多约 {compactTotal} token',
+      benchmarkCostLimitSummary: '{count} 个最多约 {compactTotal} token',
       benchmarkCostDetails: 'Token 预算详情',
       benchmarkCostHint: '按 {count} 个有效 IP × 每 IP {runs} 次 × 每次最多 {tokens} 输出 token 估算：约 {total} 输出 token 预算，另计输入 token。实际消耗取决于有效 IP 数和输出长度。',
       benchmarkCostAllHint: '“全部”以额外扫描上限 {count} 个 IP 为例；DNS 返回地址和上次已选 IP 不计入扫描上限，实际 IP 数可能更多。',
@@ -233,15 +277,15 @@ window.__ModuleLoader__.load({
       untested: '未测速',
       unusable: '不可用',
       applies: '已应用：本轮速度与稳定性综合得分最优的地址。',
-      actionsHint: '“自动测速”仅推荐，不改变当前地址；“自动测速并应用”会在成功后应用推荐地址。两者都会消耗 API token。',
+      actionsHint: '两个按钮都会消耗 API token：“自动测速”只推荐，“自动测速并应用”成功后切换地址。',
       previewDone: '测试完成，推荐 {ip}；当前地址未改变。',
       defaultChangedHint: 'DSH 默认供应商或模型已改变，已保留测试样本，但未应用地址。',
       recommended: '推荐地址',
       systemDns: '系统 DNS',
-      resultHint: '优先按 v2 综合分排名；暂列分需至少 2 次可信样本才可推荐。⚠ 保留原始 TPS，高值仅封顶而非失败；跳过节点视为淘汰，旧记录需重测。',
-      score: '综合得分',
-      scoreHint: '得分 = 100 ×（80% 封顶调和 TPS + 20% 封顶 Q25）÷ 各节点调和 TPS 中位数 × 实际成功率² × 测量可信度。可信度 = 可信样本/成功请求 × min(1, 可信样本数/2)。未测、跳过、取消均不是失败。',
-      provisional: '暂列',
+      resultHint: '优先按 v2 相对得分排名；暂列分需至少 2 次可靠样本才可推荐。淘汰和旧记录点“显示全部”查看。',
+      score: '相对得分',
+      scoreHint: '相对得分：中位节点 = 100。100 ×（80% 封顶调和 TPS + 20% 封顶 Q25）÷ 各节点调和 TPS 中位数 × 实际成功率² × 测量可信度。可信度 = 可靠样本/成功请求 × min(1, 可靠样本数/2)。未测、跳过、取消均不是失败。',
+      provisional: '初步结果',
       confirmed: '已确认',
       eliminated: '淘汰 / 已跳过',
       legacyRecord: '旧记录，需重测',
@@ -277,8 +321,29 @@ window.__ModuleLoader__.load({
       samplesInsufficient: '可靠样本不足',
       reliableSamples: '可靠',
       sampleReasons: { 'transport-error': '请求失败', cancelled: '已取消', unmeasurable: '用量或计时无效', 'insufficient-tokens': '输出不足 32 token', 'missing-decode-window': '缺少出词时长', 'invalid-decode-window': '出词时长无效', 'insufficient-decode-window': '出词计时不足 200 毫秒', 'high-outlier': '旧版高值异常标记，请使用 v2 重测', 'high-capped': '原始高 TPS 保留，仅评分值封顶，不是请求失败', 'low-tail': '低速样本，仍计入评分' },
+      selectedSourceManual: '手动选择',
+      selectedSourceBenchmark: '自动应用',
+      selectedSourceRtt: '按延迟选择',
+      selectedSourceNone: '未选择',
+      forgetConfirm: '要恢复此域名的系统 DNS 吗？',
+      forgetConfirmHint: '保存的选址会被清除，之后的请求使用系统解析器。',
+      forgetYes: '确认清除并恢复 DNS',
+      forgetNo: '取消',
+      forgotten: '已清除。此域名的请求将重新使用系统 DNS。',
+      appliedHint: '已应用 {ip}。此域名的请求现在使用该地址。',
+      confirmApply: '确认应用',
+      cancelApply: '取消',
+      applyConfirmTitle: '确定为 {ip} 应用到此域名吗？',
+      untestedAction: '未测速',
+      fewSamples: '样本少',
+      volatileSamples: '波动大',
+      eliminatedAction: '已淘汰',
+      showAllRows: '显示全部 {count} 个地址',
+      hideAllRows: '只看前 10 个',
+      rowsCount: '显示 {shown} / {count} 个',
       forget: '清除并恢复系统 DNS',
       probedAgo: '{age}前测量',
+      probedOnlyAgo: '{age}前探测',
       never: '从未',
       seconds: '秒',
       minutes: '分钟',
@@ -286,11 +351,32 @@ window.__ModuleLoader__.load({
       message: '测试消息',
       messageHint: '输出越长，速度测得越准。只回一句问候的 token 太少，测不出速度。',
       save: '保存',
+      saveAll: '保存全部修改',
       saving: '保存中…',
       discard: '放弃修改',
       saved: '已保存。',
       saveFailed: '保存失败',
       loadFailed: '无法读取插件状态',
+      loadingState: '正在读取插件状态…',
+      retry: '重试',
+      loadAuthExpired: '登录已过期或没有权限访问该插件。请刷新页面或重新登录后再试。',
+      loadNetworkError: '无法连接 DSH 服务。请确认服务仍在运行，然后重试。',
+      loadUnavailable: '插件接口不可用。请确认 dsh-best-ip 已启用，然后重试。',
+      loadServerError: '插件返回了 HTTP {status}。请稍后重试。',
+      loadHttpError: '插件请求失败（HTTP {status}）。',
+      details: '详情',
+      hideDetails: '收起',
+      benchmarkIpLimitPlaceholder: '例如 20',
+      dnsDraftHint: '以下 DNS 服务器与开关是草稿，修改后需要点击“保存”才会生效。',
+      serversDraft: 'DNS 服务器（修改后需保存）',
+      showRawResolvers: '查看各解析器原始结果',
+      hideRawResolvers: '收起原始结果',
+      resolversSummary: '{total} 个解析器：{returned} 个有返回，其中 {same} 个返回相同地址，{failed} 个失败或超时。',
+      resolverTimeout: '超时',
+      resolverRefused: '连接被拒绝',
+      resolverNoAnswer: '无解析结果',
+      resolverQueryFailed: '查询失败',
+      untestedProviderHint: '尚未为此域名测速。点上方“自动测速”为 {host} 实测。',
       advanced: '高级设置',
       servers: 'DNS 服务器',
       serversHint: '只在自动测速时用来发现候选地址；平时请求不经过它们解析，而是直连实测选出的地址。',
@@ -321,7 +407,11 @@ window.__ModuleLoader__.load({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload ?? {}),
       })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      if (!response.ok) {
+        const error = new Error(`HTTP ${response.status}`)
+        error.status = response.status
+        throw error
+      }
       const body = await response.json()
       // A failed run may still carry the value (so the panel can show what was
       // measured before it failed); only a missing value is a hard error.
@@ -333,7 +423,7 @@ window.__ModuleLoader__.load({
     }
 
     const S = {
-      page: { display: 'flex', flexDirection: 'column', gap: 16, padding: '4px 2px 24px', width: '100%', maxWidth: 780, minWidth: 0, boxSizing: 'border-box' },
+      page: { display: 'flex', flexDirection: 'column', gap: 16, padding: '4px 2px 24px', width: '100%', maxWidth: 780, minWidth: 0, boxSizing: 'border-box', containerType: 'inline-size', containerName: 'dsh-best-ip-page' },
       card: {
         minWidth: 0,
         boxSizing: 'border-box',
@@ -350,30 +440,30 @@ window.__ModuleLoader__.load({
       row: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' },
       label: { fontSize: 13, color: 'var(--dsw-alias-label-primary)', fontWeight: 500 },
       hint: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.55 },
+      skeleton: { height: 16, borderRadius: 8, border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-2)' },
       costInfo: {
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        width: 16, height: 16, flex: '0 0 auto', padding: 0,
+        width: 40, height: 40, flex: '0 0 auto', padding: 0,
         border: '1px solid currentColor', borderRadius: '50%',
         background: 'transparent', color: 'inherit', fontFamily: 'inherit',
-        fontSize: 11, fontWeight: 700, lineHeight: 1, cursor: 'help',
+        fontSize: 14, fontWeight: 700, lineHeight: 1, cursor: 'pointer',
       },
       input: {
         flex: 1,
         minWidth: 0,
-        height: 30,
-        padding: '0 9px',
-        fontSize: 12,
+        height: 40,
+        padding: '0 10px',
+        fontSize: 13,
         color: 'var(--dsw-alias-label-primary)',
         background: 'var(--dsw-alias-bg-base)',
         border: '1px solid var(--dsw-alias-border-l2)',
         borderRadius: 7,
-        outline: 'none',
         fontFamily: 'inherit',
       },
       btn: {
-        height: 28,
-        padding: '0 12px',
-        fontSize: 12,
+        height: 40,
+        padding: '0 14px',
+        fontSize: 13,
         color: 'var(--dsw-alias-label-primary)',
         background: 'var(--dsw-alias-bg-layer-2)',
         border: '1px solid var(--dsw-alias-border-l2)',
@@ -383,7 +473,7 @@ window.__ModuleLoader__.load({
         fontFamily: 'inherit',
       },
       primary: {
-        height: 32,
+        height: 40,
         padding: '0 18px',
         fontSize: 13,
         fontWeight: 500,
@@ -407,27 +497,23 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-primary)',
       },
       chips: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
+      disclosure: { display: 'inline-flex', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 40, padding: '0 6px', marginLeft: -6, background: 'transparent', border: 'none', borderRadius: 7, color: 'var(--dsw-alias-label-secondary)', fontFamily: 'inherit', fontSize: 12, cursor: 'pointer', textAlign: 'left' },
       mono: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 },
-      table: { width: '100%', minWidth: 740, tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, fontSize: 12 },
+      table: { width: '100%', minWidth: 0, tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, fontSize: 12 },
       runsTable: { width: '100%', minWidth: 0, tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, fontSize: 12 },
       runsHead: { display: 'block', fontSize: 10, fontWeight: 400, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.35 },
       runsCell: { padding: '7px 4px', borderBottom: '1px solid var(--dsw-alias-border-l1)', verticalAlign: 'top', minWidth: 0, fontVariantNumeric: 'tabular-nums' },
       resultsSurface: { width: '100%', minWidth: 0, containerType: 'inline-size', containerName: 'dsh-best-ip-results' },
-      resultViewport: { width: '100%', minWidth: 0, maxHeight: 'min(60vh, 560px)', overflow: 'auto', position: 'relative', isolation: 'isolate', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 9, boxSizing: 'border-box' },
-      resultIdentity: { position: 'sticky', left: 0, zIndex: 2, background: 'var(--dsw-alias-bg-layer-1)', borderRight: '1px solid var(--dsw-alias-border-l1)' },
-      resultAction: { position: 'sticky', right: 0, zIndex: 2, background: 'var(--dsw-alias-bg-layer-1)', borderLeft: '1px solid var(--dsw-alias-border-l2)', boxShadow: '-5px 0 8px -7px var(--dsw-alias-label-secondary)' },
-      resultApply: { width: '100%', minHeight: 32, height: 'auto', padding: '6px 8px', whiteSpace: 'normal', overflowWrap: 'anywhere', boxSizing: 'border-box' },
-      resultCards: { minWidth: 0, maxWidth: '100%', maxHeight: 'min(60vh, 560px)', overflowY: 'auto', overflowX: 'hidden', flexDirection: 'column', gap: 10 },
-      resultCard: { minWidth: 0, padding: 12, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 9, background: 'var(--dsw-alias-bg-layer-1)', display: 'flex', flexDirection: 'column', gap: 10 },
+      resultViewport: { width: '100%', minWidth: 0, position: 'relative', isolation: 'isolate', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 9, boxSizing: 'border-box' },
+      resultIdentity: { background: 'var(--dsw-alias-bg-layer-1)' },
+      resultAction: { background: 'var(--dsw-alias-bg-layer-1)' },
+      resultApply: { width: '100%', minHeight: 40, height: 'auto', padding: '6px 4px', whiteSpace: 'normal', overflowWrap: 'anywhere', boxSizing: 'border-box' },
+      resultCards: { minWidth: 0, maxWidth: '100%', flexDirection: 'column', gap: 8 },
+      resultCard: { minWidth: 0, padding: 10, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 9, background: 'var(--dsw-alias-bg-layer-1)', display: 'flex', flexDirection: 'column', gap: 8 },
       resultCardHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, minWidth: 0 },
-      resultCardMetrics: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 112px), 1fr))', gap: 10, minWidth: 0 },
+      resultCardMetrics: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, minWidth: 0 },
       resultMetric: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 },
-      sampleBadges: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 5, minWidth: 0, maxWidth: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere' },
-      sampleBadge: { display: 'inline-flex', gap: 3, alignItems: 'baseline', padding: '2px 5px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 5, background: 'var(--dsw-alias-bg-layer-2)', maxWidth: '100%', minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' },
       th: {
-        position: 'sticky',
-        top: 0,
-        zIndex: 3,
         background: 'var(--dsw-alias-bg-layer-2)',
         textAlign: 'left',
         fontWeight: 500,
@@ -440,7 +526,7 @@ window.__ModuleLoader__.load({
         verticalAlign: 'top',
       },
       td: {
-        padding: '9px 8px',
+        padding: '7px 8px',
         borderBottom: '1px solid var(--dsw-alias-border-l1)',
         color: 'var(--dsw-alias-label-primary)',
         whiteSpace: 'normal',
@@ -451,7 +537,7 @@ window.__ModuleLoader__.load({
       muted: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12 },
       err: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary)', whiteSpace: 'pre-wrap' },
       ok: { fontSize: 12, color: 'var(--dsw-alias-state-success-primary)' },
-      stats: { display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: 8 },
+      stats: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(104px, 1fr))', gap: 8 },
       stat: {
         background: 'var(--dsw-alias-bg-layer-2)',
         border: '1px solid var(--dsw-alias-border-l1)',
@@ -463,17 +549,27 @@ window.__ModuleLoader__.load({
       },
       statValue: { fontSize: 17, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
       statLabel: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' },
-      switch: (on) => ({
+      switchHit: {
+        width: 44,
+        height: 44,
+        padding: 0,
+        border: 'none',
+        background: 'transparent',
+        cursor: 'pointer',
+        flex: '0 0 auto',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      },
+      switchTrack: (on) => ({
         position: 'relative',
         width: 38,
         height: 22,
         borderRadius: 999,
         border: '1px solid var(--dsw-alias-border-l2)',
         background: on ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-bg-layer-2)',
-        cursor: 'pointer',
         flex: '0 0 auto',
         transition: 'background 120ms ease',
-        padding: 0,
       }),
       knob: (on) => ({
         position: 'absolute',
@@ -506,8 +602,18 @@ window.__ModuleLoader__.load({
 
     const RESULTS_LAYOUT = `
       .dsh-best-ip-results-cards { display: none; }
-      .dsh-best-ip-result-apply:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
-      @container dsh-best-ip-results (max-width: 620px) {
+      .dsh-best-ip-panel :focus-visible { outline: 2px solid var(--dsw-alias-brand-primary) !important; outline-offset: 2px; }
+      .dsh-best-ip-panel button:disabled { opacity: 0.45; cursor: not-allowed; }
+      .dsh-best-ip-target { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; }
+      .dsh-best-ip-target label { display: flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+      .dsh-best-ip-target select { flex: 0 0 auto; }
+      .dsh-best-ip-provider-select { width: 164px; }
+      .dsh-best-ip-model-select { width: 232px; }
+      @container dsh-best-ip-page (max-width: 520px) {
+        .dsh-best-ip-target label { flex: 1 1 100%; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
+        .dsh-best-ip-provider-select, .dsh-best-ip-model-select { width: 100% !important; flex: 0 0 auto !important; }
+      }
+      @container dsh-best-ip-results (max-width: 499px) {
         .dsh-best-ip-results-wide { display: none; }
         .dsh-best-ip-results-cards { display: flex; }
       }
@@ -516,10 +622,10 @@ window.__ModuleLoader__.load({
     function Toggle({ on, onChange, label, hint, disabled = false }) {
       return h(
         'div',
-        { style: S.row },
+        { style: { ...S.row, flexWrap: 'nowrap', alignItems: 'center' } },
         h(
           'div',
-          { style: { display: 'flex', flexDirection: 'column', gap: 3, flex: '1 1 260px' } },
+          { style: { display: 'flex', flexDirection: 'column', gap: 3, flex: '1 1 0', minWidth: 0 } },
           h('div', { style: S.label }, label),
           hint ? h('div', { style: S.hint }, hint) : null,
         ),
@@ -531,10 +637,10 @@ window.__ModuleLoader__.load({
             role: 'switch',
             'aria-checked': on ? 'true' : 'false',
             'aria-label': label,
-            style: S.switch(on),
+            style: S.switchHit,
             onClick: () => onChange(!on),
           },
-          h('span', { style: S.knob(on) }),
+          h('span', { style: S.switchTrack(on) }, h('span', { style: S.knob(on) })),
         ),
       )
     }
@@ -546,14 +652,45 @@ window.__ModuleLoader__.load({
       const total = count * runs * tokens
       const values = {
         count, runs, tokens, total: total.toLocaleString('en-US'),
-        compactTotal: total >= 10000 ? `${Math.round(total / 10000)}w` : total.toLocaleString('en-US'),
-        compactTotalEn: total >= 10000 ? `${Math.round(total / 10000) * 10}k` : total.toLocaleString('en-US'),
+        compactTotal: total >= 10000 ? `${(total / 10000).toFixed(1).replace(/\.0$/, '')} 万` : total.toLocaleString('en-US'),
+        compactTotalEn: total >= 1000 ? `${Math.round(total / 1000)}k` : total.toLocaleString('en-US'),
       }
       const format = (key) => t(key).replace(/\{(count|runs|tokens|total|compactTotal|compactTotalEn)\}/g, (_, name) => values[name])
       return {
         summary: format(limit === 0 ? 'benchmarkCostAllSummary' : 'benchmarkCostLimitSummary'),
         details: format('benchmarkCostHint') + (limit === 0 ? ` ${format('benchmarkCostAllHint')}` : ''),
       }
+    }
+
+    /** Translate the server's selection source enum into a calm user-facing label. */
+    function selectedSourceLabel(source, t) {
+      const keys = { manual: 'selectedSourceManual', benchmark: 'selectedSourceBenchmark', rtt: 'selectedSourceRtt', none: 'selectedSourceNone' }
+      const key = typeof source === 'string' ? keys[source] : undefined
+      if (key === undefined) return ''
+      const label = t(key)
+      return label === key ? '' : label
+    }
+
+    /** Turn initial-load failures into localized, actionable sentences. */
+    function describeLoadError(error, t) {
+      if (typeof error === 'string') return error
+      if (error === null || error === undefined) return ''
+      const status = typeof error.status === 'number' ? error.status : undefined
+      if (status === 401 || status === 403) return t('loadAuthExpired')
+      if (status === 404) return t('loadUnavailable')
+      if (status !== undefined && status >= 500) return t('loadServerError').replace('{status}', String(status))
+      if (error.code === 'NETWORK') return t('loadNetworkError')
+      if (status !== undefined) return t('loadHttpError').replace('{status}', String(status))
+      return `${t('loadFailed')}: ${error.detail ?? ''}`
+    }
+
+    /** A resolver error is shown as a calm label; raw Go/errno strings stay in the title. */
+    function resolverErrorLabel(error, t) {
+      const text = String(error ?? '')
+      if (/ETIMEOUT|ESERVFAIL|timeout|timed out/i.test(text)) return t('resolverTimeout')
+      if (/ECONNREFUSED|connection refused/i.test(text)) return t('resolverRefused')
+      if (/ENOTFOUND|NXDOMAIN|no records/i.test(text)) return t('resolverNoAnswer')
+      return t('resolverQueryFailed')
     }
 
     /** Human-readable, specific progress line from the server's live snapshot. */
@@ -624,7 +761,7 @@ window.__ModuleLoader__.load({
             return h('tr', { key: row.ip },
               h('td', { style: { ...S.runsCell, ...S.mono, overflowWrap: 'anywhere' } },
                 h('div', null, `${row.rank ?? index + 1}. ${row.ip}`),
-                row.colo ? h('div', { style: { ...S.muted, fontSize: 10 } }, row.colo) : null,
+                row.colo && row.colo !== 'unknown' ? h('div', { style: { ...S.muted, fontSize: 10 } }, row.colo) : null,
               ),
               h('td', { style: S.runsCell }, h(ResultScore, { bench: row.summary, t })),
               columns.map((column) => h('td', {
@@ -738,47 +875,65 @@ window.__ModuleLoader__.load({
       }).join('\n')
     }
 
-    function SampleBadges({ bench, t }) {
-      if (!Array.isArray(bench?.samples)) return h('div', { style: { ...S.muted, whiteSpace: 'normal' } }, t('sampleLegacy'))
-      if (sampleSlots(bench).length === 0) return null
-      const labels = sampleValues(bench, t).slice(1, -1).split(', ')
-      const details = sampleDetails(bench, t).split('\n')
-      return h('div', { style: S.sampleBadges, 'aria-label': t('samplesLabel') },
-        labels.map((value, index) => h('span', {
-          key: index, title: details[index] ?? `${t('run')}${index + 1}: ${value}`,
-          style: { ...S.sampleBadge, ...(bench.samples[index]?.flags?.length ? { color: 'var(--dsw-alias-state-warn-primary)' } : {}) },
-        }, h('span', { style: { opacity: 0.7, fontSize: 10 } }, `${index + 1}·`), value)),
-      )
-    }
-
-    function ResultIdentity({ row, selected, recommended, t }) {
+    function ResultIdentity({ row, selected, recommended, bench, t }) {
+      const colo = typeof row.colo === 'string' && row.colo !== '' && row.colo !== 'unknown' && row.colo !== '?' ? row.colo : undefined
+      // An attractive raw TPS can still score low when it rests on too few
+      // reliable samples or on highly spread runs (the harmonic/cap rules live
+      // in the tooltip). Surface that reason as a small tag beside the IP.
+      const scored = bench?.scoringVersion === 2 && !bench.historical && !bench.eliminated && Number.isFinite(bench.stabilityScore)
+      const fewSamples = scored && (bench.reliableRuns ?? 0) < 2
+      const volatileSamples = scored && !fewSamples && Number.isFinite(bench.relativeSpread) && bench.relativeSpread >= 0.5
+      const caveat = fewSamples ? t('fewSamples') : volatileSamples ? t('volatileSamples') : null
       return h('div', { style: { ...S.resultMetric, minWidth: 0 } },
         h('div', { style: { ...S.mono, fontWeight: selected || recommended ? 600 : 500, overflowWrap: 'anywhere' } }, row.ip),
         h('div', { style: { ...S.muted, display: 'flex', flexWrap: 'wrap', gap: 5, fontSize: 11 } },
-          h('span', null, row.colo ?? '?'),
-          selected ? h('span', { style: S.best }, `✓ ${t('inUse')}`) : null,
+          colo ? h('span', null, colo) : null,
           recommended ? h('span', { style: S.best }, t('recommended')) : null,
+          caveat ? h('span', { style: { color: 'var(--dsw-alias-state-warn-primary)' }, title: `${t('scoreHint')}${bench.scoreContext ? `\n${t('scoreReference')}: ${bench.scoreContext.speedReference} TPS\n${t('scoreCap')}: ${Number.isFinite(bench.scoreContext.speedCap) ? `${bench.scoreContext.speedCap} TPS` : t('scoreUncapped')}` : ''}` }, caveat) : null,
         ),
       )
     }
 
-    function ResultApply({ ip, selected, disabled, onChoose, label, bench, t }) {
+    function ResultApply({ ip, selected, disabled, onChoose, onAsk, onCancel, confirming = false, hideQuestion = false, quietStatus = false, label, bench, t }) {
       if (selected) return h('span', { style: { ...S.muted, display: 'block', textAlign: 'center', padding: '7px 0' } }, `✓ ${t('inUse')}`)
+      // Untested and eliminated addresses cannot be applied: clicking them would
+      // silently reroute a provider through an address with no usable evidence.
+      // The score cell already prints the status; quietStatus avoids a second copy
+      // in the action column, while cards without a metrics grid keep one label.
+      if (bench === undefined) return h('span', { style: { ...S.muted, display: 'block', textAlign: 'center', padding: '7px 0' } }, quietStatus ? '—' : t('untestedAction'))
+      const v2 = bench.scoringVersion === 2 && !bench.historical
+      if (v2 && (bench.eliminated === true || (Number.isSafeInteger(bench.skippedRuns) && bench.skippedRuns > 0))) {
+        return h('span', { style: { ...S.muted, display: 'block', textAlign: 'center', padding: '7px 0' } }, quietStatus ? '—' : t('eliminatedAction'))
+      }
       const warning = bench?.scoringVersion === 2 && !bench.historical ? bench.confirmed !== true ? t('incompleteRetest') : ''
         : bench && ((bench.samples?.length ?? 0) > 0 || Number.isFinite(bench.tps) || Number.isFinite(bench.stabilityScore)) ? t('legacyRecord') : ''
+      if (confirming) {
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 } },
+          hideQuestion ? null : h('div', { style: { ...S.muted, fontSize: 11, lineHeight: 1.35 } }, t('applyConfirmTitle').replace('{ip}', ip)),
+          h('button', {
+            type: 'button', className: 'dsh-best-ip-result-apply',
+            style: { ...S.primary, ...S.resultApply, ...(disabled ? { opacity: 0.55 } : {}) }, disabled,
+            title: `${t('confirmApply')}: ${ip}${warning ? ` · ${warning}` : ''}`, 'aria-label': `${t('confirmApply')}: ${ip}`,
+            onClick: () => onChoose(ip),
+          }, t('confirmApply')),
+          h('button', { type: 'button', style: { ...S.btn, ...S.resultApply }, disabled, onClick: onCancel }, t('cancelApply')),
+        )
+      }
       return h('button', {
         type: 'button', className: 'dsh-best-ip-result-apply',
-        style: { ...S.btn, ...S.resultApply }, disabled,
+        style: { ...S.btn, ...S.resultApply, ...(disabled ? { opacity: 0.55 } : {}) }, disabled,
         title: `${label ?? t('use')}: ${ip}${warning ? ` · ${warning}` : ''}`, 'aria-label': `${label ?? t('use')}: ${ip}`,
-        onClick: () => onChoose(ip),
+        onClick: () => onAsk(ip),
       }, label ?? t('use'))
     }
 
     function ResultSpeed({ bench, t }) {
-      return h('div', { style: S.resultMetric },
+      // The cell shows only the actionable median. Per-run values, warnings and
+      // token counts move to the tooltip (table) or 详情 expander (phone cards).
+      const title = [Number.isFinite(bench?.outputTokens) ? `${t('tokens')}: ${bench.outputTokens}` : '', bench !== undefined ? sampleDetails(bench, t) : '']
+        .filter(Boolean).join('\n')
+      return h('div', { style: S.resultMetric, title: title || undefined },
         h('div', { style: { fontWeight: 600, fontVariantNumeric: 'tabular-nums' } }, Number.isFinite(bench?.tps) ? bench.tps.toFixed(1) : '—'),
-        bench ? h(SampleBadges, { bench, t }) : null,
-        Number.isFinite(bench?.outputTokens) ? h('div', { style: { ...S.muted, fontSize: 11 } }, `${t('tokens')}: ${bench.outputTokens}`) : null,
       )
     }
 
@@ -798,12 +953,12 @@ window.__ModuleLoader__.load({
       const shared = context ? `\n${t('scoreReference')}: ${context.speedReference} TPS\n${t('scoreCap')}: ${Number.isFinite(context.speedCap) ? `${context.speedCap} TPS` : t('scoreUncapped')}` : ''
       const calibration = context?.calibrated === false ? `\n${t('scoreUncalibrated')}` : ''
       const counts = `${successful} ${t('successfulSamples')} · ${failed} ${t('failedSamples')} · ${bench?.reliableRuns ?? 0} ${t('reliableSamples')}`
-      return h('div', { style: S.resultMetric, title: `${v2 ? t('scoreHint') : t('legacyRecord')}${shared}${confidence}${calibration}` },
+      return h('div', { style: S.resultMetric, title: `${v2 ? t('scoreHint') : t('legacyRecord')}${shared}${confidence}${calibration}${measured || eliminated ? `\n${counts}` : ''}` },
         // A single trustworthy run has a useful provisional score even though it cannot be recommended yet.
         h('div', { style: { fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' } }, Number.isFinite(bench?.stabilityScore) ? bench.stabilityScore.toFixed(1) : '—'),
-        h('div', { style: { ...S.muted, fontSize: 11 } }, t(status)),
-        measured || eliminated ? h('div', { style: { ...S.muted, fontSize: 11 } }, counts) : null,
-        v2 && measured && (bench.reliableRuns ?? 0) < 2 ? h('div', { style: { ...S.muted, fontSize: 11 } }, t('samplesInsufficient')) : null,
+        // "Confirmed" is the normal state of a scored row and earns no extra
+        // line; only provisional, eliminated, untested and legacy rows get a word.
+        status !== 'confirmed' ? h('div', { style: { ...S.muted, fontSize: 11 } }, t(status)) : null,
       )
     }
 
@@ -813,9 +968,11 @@ window.__ModuleLoader__.load({
       const cancelled = (bench?.cancelled ?? 0) > 0 || samples.some((sample) => sample?.cancelled || sample?.error === 'test stopped')
       const failed = attempted > 0 && ((bench?.failed ?? 0) > 0 || samples.some((sample) => sample?.error && !sample.cancelled && sample.error !== 'test stopped') ||
         (!cancelled && (bench?.error !== undefined || bench?.eligible === false)))
-      return h('div', { style: S.resultMetric },
-        h('div', { style: S.muted }, `${t('ping')}: ${Number.isFinite(row.rtt) ? `${row.rtt} ms` : '—'}`),
-        h('div', { style: S.muted }, `${t('ttft')}: ${Number.isFinite(bench?.ttftMs) ? `${bench.ttftMs} ms` : failed ? t('unusable') : cancelled ? t('sampleStopped') : t('untested')}`),
+      const ttft = Number.isFinite(bench?.ttftMs) ? `${bench.ttftMs} ms` : failed ? t('unusable') : cancelled ? t('sampleStopped') : t('untested')
+      // Headers already name the latency column; show the live RTT as the single
+      // action figure and keep first-token timing in the tooltip / 详情 expander.
+      return h('div', { style: { ...S.resultMetric, fontVariantNumeric: 'tabular-nums' }, title: `${t('timing')}: ${Number.isFinite(row.rtt) ? `${row.rtt} ms` : '—'}\n${t('ttft')}: ${ttft}` },
+        h('div', { style: { ...S.muted, fontVariantNumeric: 'tabular-nums' } }, Number.isFinite(row.rtt) ? `${row.rtt} ms` : '—'),
       )
     }
 
@@ -839,7 +996,40 @@ window.__ModuleLoader__.load({
       const [customBenchmarkIpLimit, setCustomBenchmarkIpLimit] = useState(false)
       const [message, setMessage] = useState(null)
       const [showResolvers, setShowResolvers] = useState(false)
+      const [showCostDetails, setShowCostDetails] = useState(false)
+      const [showResolverDump, setShowResolverDump] = useState(false)
+      const [showAllRows, setShowAllRows] = useState(false)
+      const [detailIp, setDetailIp] = useState(null)
+      const [limitTouched, setLimitTouched] = useState(false)
+      const [confirmApply, setConfirmApply] = useState(null)
+      const [confirmForget, setConfirmForget] = useState(false)
+      const [resultNote, setResultNote] = useState(null)
       const [newServer, setNewServer] = useState('')
+      // The provider/model the panel benchmarks. Null until the first state
+      // load, then it opens on the DSH default selection so the panel starts
+      // exactly where a new session would; afterwards it follows the user.
+      const [target, setTarget] = useState(null)
+      useEffect(() => {
+        if (target !== null || state === null) return
+        const list = Array.isArray(state.providers) ? state.providers : []
+        const selection = state.defaultSelection
+        const provider = selection?.provider !== undefined && list.some((entry) => entry.provider === selection.provider)
+          ? selection.provider
+          : list[0]?.provider
+        const model = selection?.provider === provider && selection?.model !== undefined
+          ? selection.model
+          : list.find((entry) => entry.provider === provider)?.models?.[0]
+        setTarget({ provider, model })
+      }, [target, state])
+
+      // Per-target UI state must not leak from one provider or model to another.
+      useEffect(() => {
+        setShowAllRows(false)
+        setDetailIp(null)
+        setConfirmApply(null)
+        setConfirmForget(false)
+        setResultNote(null)
+      }, [target?.provider, target?.model])
 
       const load = useCallback(async () => {
         try {
@@ -854,12 +1044,20 @@ window.__ModuleLoader__.load({
             fallbackToSystem: next.fallbackToSystem,
           })
           setCustomBenchmarkIpLimit(![0, 10].includes(next.maxBenchmarkIps ?? 0))
+          setLimitTouched(false)
           setError(null)
           // Returned so a caller can read the just-refreshed measurements, which
           // is how a missed progress snapshot still yields a visible summary.
           return next
         } catch (problem) {
-          setError(problem?.message ?? String(problem))
+          // Keep structured details for the loading/error screen: HTTP status
+          // (403/401 → session message) or a network failure (localized message).
+          setError({
+            load: true,
+            ...(typeof problem?.status === 'number' ? { status: problem.status } : {}),
+            ...(problem?.name === 'TypeError' ? { code: 'NETWORK' } : {}),
+            detail: problem?.message ?? String(problem),
+          })
           return undefined
         }
       }, [])
@@ -873,10 +1071,18 @@ window.__ModuleLoader__.load({
       }, [message, state, t])
 
       const selection = state?.defaultSelection
-      const benchmarkBlocked = state?.benchmarkAvailability?.supported === false
+      const providers = Array.isArray(state?.providers) ? state.providers : []
+      const targetProvider = target === null ? undefined : providers.find((entry) => entry.provider === target.provider)
+      // A stale model id after switching providers falls back to the first
+      // model of the newly selected provider.
+      const targetModel = target?.model !== undefined && Array.isArray(targetProvider?.models) && targetProvider.models.length > 0 && !targetProvider.models.includes(target.model)
+        ? targetProvider.models[0]
+        : target?.model
+      const targetReady = target !== null && target.provider !== undefined && targetModel !== undefined && targetModel !== ''
+      const benchmarkBlocked = targetProvider?.availability?.supported === false
       const measurement = (() => {
-        if (state === null || selection === undefined) return undefined
-        return (state.measurements ?? []).find((entry) => entry.provider === selection.provider)
+        if (state === null || target === null || target.provider === undefined) return undefined
+        return (state.measurements ?? []).find((entry) => entry.provider === target.provider)
       })()
 
       const benchmarkIpLimitInvalid = draft !== null &&
@@ -948,7 +1154,7 @@ window.__ModuleLoader__.load({
       }, [])
 
       const runAutoTest = async (testOnly = true) => {
-        if (selection === undefined || benchmarkIpLimitInvalid) return
+        if (!targetReady || benchmarkIpLimitInvalid) return
         // Mode belongs to this click, never to a remembered/global switch.
         testOnly = testOnly !== false
         setRunning(testOnly ? 'test' : 'apply')
@@ -957,10 +1163,13 @@ window.__ModuleLoader__.load({
         setProgress(null)
         setError(null)
         setNote(null)
+        setResultNote(null)
+        setConfirmApply(null)
+        setConfirmForget(false)
         try {
           const started = await call('/auto', {
-            provider: selection.provider,
-            model: selection.model,
+            provider: target.provider,
+            model: targetModel,
             testOnly,
             maxBenchmarkIps: draft.maxBenchmarkIps,
             message: message === null || message.trim() === '' ? undefined : message.trim(),
@@ -990,7 +1199,7 @@ window.__ModuleLoader__.load({
       // Backgrounded like /auto, so the three runs appear one by one instead of
       // the whole thing being one opaque wait.
       const runTimeCurrent = async () => {
-        if (selection === undefined) return
+        if (!targetReady) return
         setTiming(true)
         setStopping(false)
         setActiveRunId(null)
@@ -999,10 +1208,11 @@ window.__ModuleLoader__.load({
         setTimeProgress(null)
         setError(null)
         setNote(null)
+        setResultNote(null)
         try {
           const started = await call('/time', {
-            provider: selection.provider,
-            model: selection.model,
+            provider: target.provider,
+            model: targetModel,
             testOnly: true,
             message: message === null || message.trim() === '' ? undefined : message.trim(),
           })
@@ -1060,36 +1270,71 @@ window.__ModuleLoader__.load({
       }
 
       const choose = async (ip) => {
-        if (measurement === undefined) return
+        if (measurement === undefined || !targetReady) return
         setError(null)
+        setConfirmApply(null)
+        setResultNote(null)
+        setNote(null)
         try {
-          const result = await call('/select', { host: measurement.hostname, provider: selection.provider, ip, testOnly: false })
+          const result = await call('/select', { host: measurement.hostname, provider: target.provider, ip, testOnly: false })
           await load()
-          if (result.result?.saveError) setError(result.result.saveError)
+          const saveError = result.result?.saveError ?? result.saveError
+          if (saveError) setError(saveError)
           const bench = measurement.benchmarks?.[ip]
-          setNote(bench?.scoringVersion === 2 && !bench.historical ? bench.confirmed !== true ? t('appliedIncompleteHint') : null
-            : bench && ((bench.samples?.length ?? 0) > 0 || Number.isFinite(bench.tps) || Number.isFinite(bench.stabilityScore)) ? t('appliedLegacyHint') : null)
+          setResultNote(bench?.scoringVersion === 2 && !bench.historical
+            ? bench.confirmed !== true ? t('appliedIncompleteHint') : t('appliedHint').replace('{ip}', ip)
+            : bench && ((bench.samples?.length ?? 0) > 0 || Number.isFinite(bench.tps) || Number.isFinite(bench.stabilityScore))
+              ? t('appliedLegacyHint')
+              : t('appliedHint').replace('{ip}', ip))
         } catch (problem) {
           setError(problem?.message ?? String(problem))
         }
       }
 
       const forget = async () => {
-        if (measurement === undefined) return
+        if (measurement === undefined || !targetReady) return
+        setError(null)
+        setConfirmForget(false)
+        setConfirmApply(null)
+        setResultNote(null)
         try {
-          await call('/forget', { host: measurement.hostname, provider: selection.provider, testOnly: false })
+          await call('/forget', { host: measurement.hostname, provider: target.provider, testOnly: false })
           await load()
           setNote(null)
+          setResultNote(t('forgotten'))
         } catch (problem) {
           setError(problem?.message ?? String(problem))
         }
       }
 
-      if (error !== null && state === null) {
-        return h('div', { style: S.page }, h('div', { style: S.err }, `${t('loadFailed')}: ${error}`))
+      if (state === null) {
+        const waiting = error === null
+        return h('div', { className: 'dsh-best-ip-panel', style: S.page },
+          h('style', null, RESULTS_LAYOUT),
+          h('div', { style: S.card },
+            h('h2', { style: S.title }, t('title')),
+            waiting
+              ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 }, role: 'status', 'aria-live': 'polite' },
+                  h('div', { style: S.hint }, t('loadingState')),
+                  h('div', { style: { ...S.skeleton, width: '62%' } }),
+                  h('div', { style: { ...S.skeleton, width: '88%' } }),
+                  h('div', { style: { ...S.skeleton, width: '74%' } }),
+                )
+              : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' }, role: 'alert' },
+                  h('div', { style: S.err }, describeLoadError(error, t)),
+                  h('button', { type: 'button', style: S.btn, onClick: () => { setError(null); load() } }, t('retry')),
+                ),
+          ),
+        )
       }
-      if (state === null || draft === null) {
-        return h('div', { style: S.page }, h('div', { style: S.muted }, '…'))
+      if (draft === null) {
+        return h('div', { className: 'dsh-best-ip-panel', style: S.page },
+          h('style', null, RESULTS_LAYOUT),
+          h('div', { style: S.card },
+            h('h2', { style: S.title }, t('title')),
+            h('div', { style: S.hint, role: 'status' }, t('loadingState')),
+          ),
+        )
       }
 
       const benchmarkCost = benchmarkIpLimitInvalid ? null : describeBenchmarkCost(state, draft.maxBenchmarkIps, t)
@@ -1098,6 +1343,21 @@ window.__ModuleLoader__.load({
       const recommendedIp = sortedRows.some((row) => row.ip === measurement?.recommended && benchmarked[row.ip]?.scoringVersion === 2 && !benchmarked[row.ip]?.historical &&
         benchmarked[row.ip]?.rankEligible === true && !benchmarked[row.ip]?.eliminated && Number.isFinite(benchmarked[row.ip]?.stabilityScore) && benchmarked[row.ip].stabilityScore > 0)
         ? measurement.recommended : undefined
+      // Collapse long result lists to ten rows inside the dialog's single scroll
+      // area. Keep the in-use and recommended rows pinned first so the user never
+      // has to scroll past untested addresses to find the actionable ones.
+      const pinnedRows = sortedRows.filter((row) => row.ip === measurement?.activeAddress || row.ip === recommendedIp)
+      const remainingRows = sortedRows.filter((row) => !pinnedRows.includes(row))
+      const topRows = [...pinnedRows, ...remainingRows.slice(0, Math.max(0, 10 - pinnedRows.length))]
+      const visibleRows = showAllRows ? [...pinnedRows, ...remainingRows] : topRows
+      const hiddenRowCount = sortedRows.length - topRows.length
+      const sourceLabel = selectedSourceLabel(measurement?.selectedSource, t)
+      const askApply = (ip) => {
+        setConfirmApply(ip)
+        setConfirmForget(false)
+        setResultNote(null)
+      }
+      const cancelApply = () => setConfirmApply(null)
 
       const statItems = [
         ['statPinned', state.pinned],
@@ -1105,31 +1365,74 @@ window.__ModuleLoader__.load({
         ['statFailures', state.failures],
         ['statFallbacks', state.fallbacks],
       ]
+      const hasStats = statItems.some(([, value]) => Number(value) > 0)
+      const anyTested = sortedRows.some((row) => benchmarked[row.ip] !== undefined)
+      const canClear = measurement !== undefined && (measurement.activeAddress !== undefined ||
+        (typeof measurement.selected === 'string' && measurement.selected !== ''))
+      const resolverEntries = Array.isArray(measurement?.resolvers) ? measurement.resolvers : []
+      const resolverReturned = resolverEntries.filter((entry) => entry.error === undefined && Array.isArray(entry.addresses) && entry.addresses.length > 0)
+      const resolverGroups = new Map()
+      for (const entry of resolverReturned) {
+        const key = sortAddresses(entry.addresses).join(', ')
+        resolverGroups.set(key, (resolverGroups.get(key) ?? 0) + 1)
+      }
+      const resolverSummary = resolverEntries.length === 0 ? '' : t('resolversSummary')
+        .replace('{total}', String(resolverEntries.length))
+        .replace('{returned}', String(resolverReturned.length))
+        .replace('{same}', String(Math.max(0, ...resolverGroups.values())))
+        .replace('{failed}', String(resolverEntries.length - resolverReturned.length))
 
       return h(
         'div',
-        { style: S.page },
+        { className: 'dsh-best-ip-panel', style: S.page },
 
-        // Style rule for the progress animation, scoped by prefix.
-        h('style', null, '@keyframes dsh-best-ip-slide{0%{left:-35%}100%{left:100%}}' + RESULTS_LAYOUT),
+        // The progress animation only runs when the user has not asked for
+        // reduced motion; focus rings and responsive layout live in the same sheet.
+        h('style', null, '@media (prefers-reduced-motion: no-preference){@keyframes dsh-best-ip-slide{0%{left:-35%}100%{left:100%}}}' + RESULTS_LAYOUT),
 
         // Header: exactly one provider and one model
         h('div', { style: S.card },
           h('h2', { style: S.title }, t('title')),
-          h('p', { style: S.subtitle }, t('subtitle')),
-          selection === undefined
-            ? h('div', { style: S.hint }, t('noDefault'))
-            : h('div', { style: S.chips },
-                h('span', { style: S.label }, t('defaultModel')),
-                h('span', { style: { ...S.chip, ...S.mono } }, selection.provider),
-                selection.model !== undefined
-                  ? h('span', { style: { ...S.chip, ...S.mono } }, selection.model)
-                  : null,
-                selection.reasoningEffort !== undefined
-                  ? h('span', { style: S.chip }, selection.reasoningEffort)
-                  : null,
+          // Target selector: any configured provider and one of its models,
+          // not only the DSH default route.
+          target === null
+            ? h('div', { style: S.hint }, '…')
+            : h('div', { className: 'dsh-best-ip-target' },
+                h('label', { className: 'dsh-best-ip-target-field' },
+                  t('targetProvider'),
+                  h('select', {
+                    className: 'dsh-best-ip-provider-select',
+                    style: { ...S.input, flex: '0 0 auto', width: 164, maxWidth: '100%' },
+                    'aria-label': t('targetProvider'),
+                    disabled: busy || timing || running !== null,
+                    value: target.provider ?? '',
+                    onChange: (event) => {
+                      const provider = event.target.value
+                      const next = providers.find((entry) => entry.provider === provider)
+                      setTarget({ provider, model: next?.models?.[0] })
+                    },
+                  },
+                    providers.map((entry) => h('option', { key: entry.provider, value: entry.provider }, entry.displayName ?? entry.provider)),
+                  ),
+                ),
+                h('label', { className: 'dsh-best-ip-target-field' },
+                  t('targetModel'),
+                  h('select', {
+                    className: 'dsh-best-ip-model-select',
+                    style: { ...S.input, flex: '0 0 auto', width: 232, maxWidth: '100%' },
+                    'aria-label': t('targetModel'),
+                    disabled: busy || timing || running !== null,
+                    value: targetModel ?? '',
+                    onChange: (event) => setTarget({ provider: target.provider, model: event.target.value }),
+                  },
+                    (targetProvider?.models ?? []).map((model) => h('option', { key: model, value: model }, model)),
+                  ),
+                ),
               ),
-          benchmarkBlocked ? h('div', { style: S.hint, role: 'status' }, t('benchmarkUnavailable').replace('{reason}', t(`benchmarkReasons.${state.benchmarkAvailability.reasonCode}`))) : null,
+          selection !== undefined
+            ? h('div', { style: S.hint }, `${t('defaultModel')}: ${selection.provider}${selection.model !== undefined ? ` · ${selection.model}` : ''}${selection.reasoningEffort !== undefined ? ` · ${selection.reasoningEffort}` : ''}`)
+            : h('div', { style: S.hint }, t('noDefault')),
+          benchmarkBlocked ? h('div', { style: S.hint, role: 'status' }, t('benchmarkUnavailable').replace('{reason}', t(`benchmarkReasons.${targetProvider?.availability?.reasonCode ?? 'NO_MODEL'}`))) : null,
           h(Toggle, {
             on: draft.enabled,
             label: t('enabled'),
@@ -1137,21 +1440,21 @@ window.__ModuleLoader__.load({
             disabled: timing || running !== null,
             onChange: (value) => setDraft({ ...draft, enabled: value }),
           }),
-          dirty ? h('button', { type: 'button', style: S.btn, disabled: busy || timing || running !== null || benchmarkIpLimitInvalid, onClick: save }, t('save')) : null,
+          dirty && !showResolvers ? h('button', { type: 'button', style: S.btn, disabled: busy || timing || running !== null || benchmarkIpLimitInvalid, onClick: save }, t('save')) : null,
         ),
 
         // Two explicit actions avoid a hidden, remembered apply mode.
         h('div', { style: S.card },
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+            h('div', { style: S.label }, t('speedTest')),
+            h('div', { style: S.hint }, t('speedTestHint')),
+          ),
           h('div', { style: S.row },
-            h('div', { style: { flex: '1 1 320px', display: 'flex', flexDirection: 'column', gap: 4 } },
-              h('div', { style: S.label }, t('speedTest')),
-              h('div', { style: S.hint }, t('speedTestHint')),
-            ),
-            // The address in use, right next to the action that changes it.
+            // The address in use on its own row; it never splits the paragraph.
             h('span', { style: { ...S.chip, ...S.mono } },
               `${t('current')}: ${measurement?.activeAddress ?? t('systemDns')}`,
-              measurement?.activeAddress !== undefined && measurement?.selectedSource !== undefined
-                ? h('span', { style: { ...S.muted, marginLeft: 4 } }, measurement.selectedSource)
+              measurement?.activeAddress !== undefined && sourceLabel !== ''
+                ? h('span', { style: { ...S.muted, marginLeft: 4 } }, sourceLabel)
                 : null,
             ),
             h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
@@ -1165,6 +1468,7 @@ window.__ModuleLoader__.load({
                   onChange: (event) => {
                     const custom = event.target.value === 'custom'
                     setCustomBenchmarkIpLimit(custom)
+                    setLimitTouched(false)
                     setDraft({ ...draft, maxBenchmarkIps: custom ? draft.maxBenchmarkIps || '' : Number(event.target.value) })
                   },
                 },
@@ -1177,42 +1481,46 @@ window.__ModuleLoader__.load({
                 type: 'number', min: 1, max: Number.MAX_SAFE_INTEGER, step: 1,
                 style: { ...S.input, flex: '0 1 100px', width: 100 },
                 'aria-label': `${t('maxBenchmarkIps')} (${t('benchmarkIpLimitCustom')})`,
-                'aria-invalid': benchmarkIpLimitInvalid,
+                placeholder: t('benchmarkIpLimitPlaceholder'),
+                'aria-invalid': benchmarkIpLimitInvalid && limitTouched,
                 disabled: busy || timing || running !== null,
                 value: draft.maxBenchmarkIps,
                 onChange: (event) => setDraft({ ...draft, maxBenchmarkIps: event.target.value === '' ? '' : Number(event.target.value) }),
+                onBlur: () => setLimitTouched(true),
               }) : null,
-              draft.maxBenchmarkIps !== (state.maxBenchmarkIps ?? 0) ? h('button', {
+              !showResolvers && draft.maxBenchmarkIps !== (state.maxBenchmarkIps ?? 0) ? h('button', {
                 type: 'button', style: S.btn,
                 disabled: busy || timing || running !== null || benchmarkIpLimitInvalid, onClick: save,
               }, busy ? t('saving') : t('save')) : null,
               h('button', {
                 type: 'button',
                 title: t('autoTestTitle'),
-                style: { ...S.primary, opacity: timing || busy || running !== null || selection === undefined || benchmarkBlocked || benchmarkIpLimitInvalid ? 0.55 : 1 },
-                disabled: timing || busy || running !== null || selection === undefined || benchmarkBlocked || benchmarkIpLimitInvalid,
+                style: { ...S.primary, opacity: timing || busy || running !== null || !targetReady || benchmarkBlocked || benchmarkIpLimitInvalid ? 0.55 : 1 },
+                disabled: timing || busy || running !== null || !targetReady || benchmarkBlocked || benchmarkIpLimitInvalid,
                 onClick: () => runAutoTest(true),
               }, running === 'test' ? t('testing') : t('autoTest')),
               h('button', {
                 type: 'button',
                 title: t('autoApplyTitle'),
-                style: { ...S.btn, height: 32, opacity: timing || busy || running !== null || selection === undefined || benchmarkBlocked || benchmarkIpLimitInvalid ? 0.55 : 1 },
-                disabled: timing || busy || running !== null || selection === undefined || benchmarkBlocked || benchmarkIpLimitInvalid,
+                style: { ...S.btn, opacity: timing || busy || running !== null || !targetReady || benchmarkBlocked || benchmarkIpLimitInvalid ? 0.55 : 1 },
+                disabled: timing || busy || running !== null || !targetReady || benchmarkBlocked || benchmarkIpLimitInvalid,
                 onClick: () => runAutoTest(false),
               }, running === 'apply' ? t('testingAndApply') : t('autoTestAndApply')),
             ),
           ),
           h('div', { style: S.hint }, t('benchmarkIpLimitHint')),
-          benchmarkCost ? h('div', { style: { ...S.hint, display: 'flex', alignItems: 'center', gap: 6 } },
-            h('span', null, benchmarkCost.summary),
-            h('button', {
-              type: 'button', style: S.costInfo,
-              title: benchmarkCost.details,
-              'aria-label': t('benchmarkCostDetails'),
-              'aria-description': benchmarkCost.details,
-            }, '!'),
-          ) : null,
-          benchmarkIpLimitInvalid ? h('div', { style: S.err, role: 'alert' }, t('benchmarkIpLimitInvalid')) : null,
+          benchmarkCost ? h('button', {
+            type: 'button', style: S.disclosure,
+            title: benchmarkCost.details,
+            'aria-label': `${benchmarkCost.summary} — ${t('benchmarkCostDetails')}`,
+            'aria-description': benchmarkCost.details,
+            'aria-expanded': showCostDetails ? 'true' : 'false',
+            onClick: () => setShowCostDetails(!showCostDetails),
+          }, h('span', null, benchmarkCost.summary), h('span', { 'aria-hidden': 'true' }, showCostDetails ? '▴' : '▾')) : null,
+          benchmarkCost && showCostDetails
+            ? h('div', { style: { ...S.hint, padding: '10px 12px', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', lineHeight: 1.6 } }, benchmarkCost.details)
+            : null,
+          benchmarkIpLimitInvalid && limitTouched ? h('div', { style: S.err, role: 'alert' }, t('benchmarkIpLimitInvalid')) : null,
           h('div', { style: S.hint }, t('actionsHint')),
           running !== null || timing ? h('button', {
             type: 'button', style: { ...S.btn, alignSelf: 'flex-start' },
@@ -1229,7 +1537,12 @@ window.__ModuleLoader__.load({
               )
             : null,
           note !== null ? h('div', { style: S.ok, role: 'status' }, note) : null,
-          error !== null ? h('div', { style: { ...S.err, whiteSpace: 'pre-line' }, role: 'alert' }, error) : null,
+          error !== null
+            ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                h('div', { style: { ...S.err, whiteSpace: 'pre-line' }, role: 'alert' }, typeof error === 'string' ? error : describeLoadError(error, t)),
+                typeof error !== 'string' ? h('button', { type: 'button', style: S.btn, onClick: () => { setError(null); load() } }, t('retry')) : null,
+              )
+            : null,
           h('div', { style: S.row },
             h('div', { style: { flex: '1 1 280px', display: 'flex', flexDirection: 'column', gap: 4 } },
               h('div', { style: S.label }, t('message')),
@@ -1245,7 +1558,7 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button',
               style: { ...S.btn, opacity: timing || running !== null ? 0.55 : 1 },
-              disabled: timing || busy || running !== null || selection === undefined || benchmarkBlocked,
+              disabled: timing || busy || running !== null || !targetReady || benchmarkBlocked,
               onClick: runTimeCurrent,
             }, timing ? t('timingNow') : t('timeNow')),
           ),
@@ -1285,12 +1598,13 @@ window.__ModuleLoader__.load({
             : null,
         ),
 
-        // Results for the default provider only
+        // Measured addresses for the selected provider. This card never becomes
+        // its own scroll box: the settings dialog is the only scroller.
         h('div', { style: S.card },
           h('div', { style: S.row },
             h('div', { style: S.label }, t('addresses')),
             measurement !== undefined
-              ? h('span', { style: S.muted }, t('probedAgo').replace('{age}', ago(Math.max(0, (Date.now() - (measurement.probedAt ?? 0)) / 1000), t)))
+              ? h('span', { style: S.muted }, t(anyTested ? 'probedAgo' : 'probedOnlyAgo').replace('{age}', ago(Math.max(0, (Date.now() - (measurement.probedAt ?? 0)) / 1000), t)))
               : null,
           ),
           measurement === undefined
@@ -1301,9 +1615,18 @@ window.__ModuleLoader__.load({
                    h('span', { style: { ...S.chip, ...S.mono, whiteSpace: 'normal', overflowWrap: 'anywhere' } }, `${t('inUse')}: ${measurement.activeAddress ?? t('systemDns')}`),
                    recommendedIp ? h('span', { style: { ...S.chip, ...S.mono, whiteSpace: 'normal', overflowWrap: 'anywhere' } }, `${t('recommended')}: ${recommendedIp}`) : null,
                    recommendedIp && recommendedIp !== measurement.activeAddress
-                     ? h('div', { style: { width: 148, maxWidth: '100%' } }, h(ResultApply, { ip: recommendedIp, bench: benchmarked[recommendedIp], disabled: busy || timing || running !== null || benchmarkBlocked, onChoose: choose, label: t('applyRecommended'), t }))
+                     ? h('div', { style: { width: 172, maxWidth: '100%' } }, h(ResultApply, {
+                       ip: recommendedIp, bench: benchmarked[recommendedIp], selected: false,
+                       disabled: busy || timing || running !== null || benchmarkBlocked,
+                       onChoose: choose, onAsk: askApply, onCancel: cancelApply, confirming: confirmApply === recommendedIp,
+                       label: t('applyRecommended'), t,
+                     }))
                      : null,
                  ),
+                 !anyTested && sortedRows.length > 0 && running === null
+                   ? h('div', { style: { ...S.hint, padding: '8px 10px', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)' }, role: 'status' },
+                       t('untestedProviderHint').replace('{host}', measurement.hostname))
+                   : null,
                  // Persisted empty results need a message even after reopening the page.
                  sortedRows.length === 0 && running === null
                    ? h('div', { style: S.hint, role: 'status' }, t(measurement.stopped ? 'stoppedHint' : 'noValidIp'))
@@ -1311,7 +1634,7 @@ window.__ModuleLoader__.load({
                  sortedRows.length > 0 && h('div', { className: 'dsh-best-ip-results-wide', style: S.resultViewport },
                    h('table', { style: S.table },
                      h('colgroup', null,
-                       h('col', { style: { width: 158 } }), h('col', null), h('col', { style: { width: 104 } }), h('col', { style: { width: 122 } }), h('col', { style: { width: 132 } }),
+                       h('col', { style: { width: '29%' } }), h('col', { style: { width: '20%' } }), h('col', { style: { width: '16%' } }), h('col', { style: { width: '16%' } }), h('col', { style: { width: '19%' } }),
                      ),
                      h('thead', null, h('tr', null,
                        h('th', { scope: 'col', style: { ...S.th, ...S.resultIdentity, top: 0, zIndex: 5, background: 'var(--dsw-alias-bg-layer-2)' } }, t('ipAndEdge')),
@@ -1320,41 +1643,108 @@ window.__ModuleLoader__.load({
                        h('th', { scope: 'col', style: S.th }, t('timing')),
                        h('th', { scope: 'col', style: { ...S.th, ...S.resultAction, top: 0, zIndex: 5, background: 'var(--dsw-alias-bg-layer-2)' } }, t('action')),
                      )),
-                     h('tbody', null, sortedRows.map((row) => {
+                     h('tbody', null, visibleRows.map((row) => {
                        const bench = benchmarked[row.ip]
                        const selected = measurement.activeAddress === row.ip
                        const recommended = row.ip === recommendedIp
-                       return h('tr', { key: row.ip },
-                         h('td', { style: { ...S.td, ...S.resultIdentity } }, h(ResultIdentity, { row, selected, recommended, t })),
-                         h('td', { style: S.td }, h(ResultSpeed, { bench, t })),
-                         h('td', { style: { ...S.td, ...(recommended ? S.best : {}) } }, h(ResultScore, { bench, t })),
-                         h('td', { style: S.td }, h(ResultTiming, { row, bench, t })),
-                         h('td', { style: { ...S.td, ...S.resultAction } }, h(ResultApply, { ip: row.ip, bench, selected, disabled: busy || timing || running !== null || benchmarkBlocked, onChoose: choose, t })),
+                       return h(React.Fragment, { key: row.ip },
+                         h('tr', null,
+                           h('td', { style: { ...S.td, ...S.resultIdentity } }, h(ResultIdentity, { row, selected, recommended, bench, t })),
+                           h('td', { style: S.td }, h(ResultSpeed, { bench, t, compact: true })),
+                           h('td', { style: { ...S.td, ...(recommended ? S.best : {}) } }, h(ResultScore, { bench, t })),
+                           h('td', { style: S.td }, h(ResultTiming, { row, bench, t, compact: true })),
+                           h('td', { style: { ...S.td, ...S.resultAction } }, h(ResultApply, {
+                             ip: row.ip, bench, selected,
+                             disabled: busy || timing || running !== null || benchmarkBlocked,
+                             onChoose: choose, onAsk: askApply, onCancel: cancelApply, confirming: confirmApply === row.ip,
+                             hideQuestion: true, quietStatus: true, t,
+                           })),
+                         ),
+                         // The confirmation sentence gets its own full-width row
+                         // instead of wrapping four lines in a 90px action cell.
+                         confirmApply === row.ip
+                           ? h('tr', null, h('td', {
+                               colSpan: 5,
+                               style: { ...S.td, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: 1.5, textAlign: 'left' },
+                             }, t('applyConfirmTitle').replace('{ip}', row.ip)))
+                           : null,
                        )
                      })),
                    ),
                  ),
-                 h('div', { className: 'dsh-best-ip-results-cards', style: S.resultCards }, sortedRows.map((row) => {
+                 h('div', { className: 'dsh-best-ip-results-cards', style: S.resultCards }, visibleRows.map((row) => {
                    const bench = benchmarked[row.ip]
                    const selected = measurement.activeAddress === row.ip
                    const recommended = row.ip === recommendedIp
                    return h('article', { key: row.ip, style: S.resultCard, 'aria-label': row.ip },
                      h('div', { style: S.resultCardHeader },
-                       h('div', { style: { flex: '1 1 auto', minWidth: 0 } }, h(ResultIdentity, { row, selected, recommended, t })),
-                       h('div', { style: { flex: '0 0 112px', maxWidth: '48%' } }, h(ResultApply, { ip: row.ip, bench, selected, disabled: busy || timing || running !== null || benchmarkBlocked, onChoose: choose, t })),
+                       h('div', { style: { flex: '1 1 auto', minWidth: 0 } }, h(ResultIdentity, { row, selected, recommended, bench, t })),
+                       h('div', { style: { flex: '0 0 120px', maxWidth: '52%' } }, h(ResultApply, {
+                         ip: row.ip, bench, selected,
+                         disabled: busy || timing || running !== null || benchmarkBlocked,
+                         onChoose: choose, onAsk: askApply, onCancel: cancelApply, confirming: confirmApply === row.ip,
+                         hideQuestion: true, quietStatus: bench !== undefined, t,
+                       })),
                      ),
-                     h('div', { style: S.resultCardMetrics },
+                     confirmApply === row.ip
+                       ? h('div', { style: { ...S.hint, fontSize: 11, lineHeight: 1.45 } }, t('applyConfirmTitle').replace('{ip}', row.ip))
+                       : null,
+                     // A phone card for an untested address needs no grid of
+                     // dashes and repeated "not timed": the header already says so.
+                     bench === undefined ? null : h('div', { style: S.resultCardMetrics },
                        h('div', { style: S.resultMetric }, h('div', { style: S.hint }, t('medianTps')), h(ResultSpeed, { bench, t })),
                        h('div', { style: S.resultMetric }, h('div', { style: S.hint }, t('score')), h(ResultScore, { bench, t })),
                        h('div', { style: S.resultMetric }, h('div', { style: S.hint }, t('timing')), h(ResultTiming, { row, bench, t })),
                      ),
+                     // Per-run values, token count and first-token timing are
+                     // diagnostics: phone users reveal them on demand with 详情.
+                     bench !== undefined && (Array.isArray(bench.samples) || Number.isFinite(bench.outputTokens) || Number.isFinite(bench.ttftMs))
+                       ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 } },
+                           h('button', {
+                             type: 'button', style: { ...S.btn, alignSelf: 'flex-start', padding: '0 12px' },
+                             'aria-expanded': detailIp === row.ip ? 'true' : 'false',
+                             onClick: () => setDetailIp(detailIp === row.ip ? null : row.ip),
+                           }, detailIp === row.ip ? t('hideDetails') : t('details')),
+                           detailIp === row.ip
+                             ? h('div', { style: { ...S.hint, display: 'flex', flexDirection: 'column', gap: 4, padding: '8px 10px', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', overflowWrap: 'anywhere' } },
+                                 Array.isArray(bench.samples) ? h('div', null, `${t('samplesLabel')}: ${sampleValues(bench, t)}`) : null,
+                                 Number.isFinite(bench.outputTokens) ? h('div', null, `${t('tokens')}: ${bench.outputTokens}`) : null,
+                                 h('div', null, `${t('ttft')}: ${Number.isFinite(bench.ttftMs) ? `${bench.ttftMs} ms` : t('untested')}`),
+                               )
+                             : null,
+                         )
+                       : null,
                    )
                  })),
-                h('div', { style: S.row },
-                  h('span', { style: S.hint }, t('resultHint')),
-                  h('button', { type: 'button', style: S.btn, disabled: busy || running !== null || timing, onClick: forget }, t('forget')),
-                ),
-              ),
+                 (sortedRows.length > 10 || visibleRows.length < sortedRows.length || canClear)
+                   ? h('div', { style: S.row },
+                       h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
+                         sortedRows.length > 10 ? h('button', {
+                           type: 'button', style: S.btn, disabled: busy || timing || running !== null,
+                           onClick: () => { setShowAllRows(!showAllRows); setConfirmApply(null); setDetailIp(null) },
+                         }, showAllRows ? t('hideAllRows') : t('showAllRows').replace('{count}', String(sortedRows.length))) : null,
+                         visibleRows.length < sortedRows.length
+                           ? h('span', { style: S.hint, title: t('resultHint') }, t('rowsCount').replace('{shown}', String(visibleRows.length)).replace('{count}', String(sortedRows.length)))
+                           : null,
+                       ),
+                       canClear ? h('button', {
+                         type: 'button', style: S.btn, disabled: busy || running !== null || timing,
+                         onClick: () => { setConfirmForget(true); setConfirmApply(null); setResultNote(null) },
+                       }, t('forget')) : null,
+                     )
+                   : null,
+                 canClear && confirmForget
+                   ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 9, border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-2)' } },
+                       h('div', { style: S.label, role: 'status' }, t('forgetConfirm')),
+                       h('div', { style: S.hint }, t('forgetConfirmHint')),
+                       h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+                         h('button', { type: 'button', style: S.primary, disabled: busy || running !== null || timing, onClick: forget }, t('forgetYes')),
+                         h('button', { type: 'button', style: S.btn, disabled: busy || running !== null || timing, onClick: () => setConfirmForget(false) }, t('forgetNo')),
+                       ),
+                     )
+                   : null,
+                 resultNote !== null ? h('div', { style: S.ok, role: 'status' }, resultNote) : null,
+               ),
         ),
 
         // Resolvers: discovery sources only, collapsible by default so a first
@@ -1363,30 +1753,42 @@ window.__ModuleLoader__.load({
           h('button', {
             type: 'button',
             style: { ...S.btn, alignSelf: 'flex-start' },
-            onClick: () => setShowResolvers(!showResolvers),
-          }, `${showResolvers ? '▾' : '▸'} ${t('servers')}`),
+            'aria-expanded': showResolvers ? 'true' : 'false',
+            onClick: () => { setShowResolvers(!showResolvers); if (showResolvers) setShowResolverDump(false) },
+          }, `${showResolvers ? '▾' : '▸'} ${showResolvers ? t('serversDraft') : t('servers')}`),
           showResolvers
             ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 4 } },
                 h('div', { style: S.hint }, t('serversHint')),
+                h('div', { style: S.hint }, t('dnsDraftHint')),
                 h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
                   draft.dnsServers.map((server) =>
-                    h('div', { key: server, style: S.row },
-                      h('span', { style: { ...S.mono, flex: '1 1 auto' } }, server),
+                    h('div', { key: server, style: { ...S.row, flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'flex-start' } },
+                      h('span', { style: { ...S.mono, flex: '1 1 0', minWidth: 0, overflowWrap: 'anywhere', textAlign: 'left' } }, server),
                       h('button', {
                         type: 'button',
-                        style: S.btn,
+                        style: { ...S.btn, width: 44, minWidth: 44, height: 44, padding: 0, flex: '0 0 44px' },
+                        'aria-label': `× ${server}`,
                         onClick: () => setDraft({ ...draft, dnsServers: draft.dnsServers.filter((entry) => entry !== server) }),
                       }, '×'),
                     ),
                   ),
-                  measurement?.resolvers?.length > 0
-                    ? h('div', { style: { ...S.hint, display: 'flex', flexDirection: 'column', gap: 3 } },
-                        h('div', { style: S.label }, t('lastAnswers')),
-                        measurement.resolvers.map((entry) =>
-                          h('div', { key: entry.server, style: S.mono },
-                            `${entry.server}: ${entry.error !== undefined ? `⚠ ${entry.error}` : sortAddresses(entry.addresses).join(', ') || '—'}`,
-                          ),
-                        ),
+                  resolverEntries.length > 0
+                    ? h('div', { style: { ...S.hint, display: 'flex', flexDirection: 'column', gap: 6 } },
+                        h('div', null, resolverSummary),
+                        h('button', {
+                          type: 'button', style: S.disclosure,
+                          'aria-expanded': showResolverDump ? 'true' : 'false',
+                          onClick: () => setShowResolverDump(!showResolverDump),
+                        }, `${showResolverDump ? '▾' : '▸'} ${showResolverDump ? t('hideRawResolvers') : t('showRawResolvers')}`),
+                        showResolverDump
+                          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 3 } },
+                              resolverEntries.map((entry) =>
+                                h('div', { key: entry.server, style: S.mono, title: entry.error !== undefined ? String(entry.error) : undefined },
+                                  `${entry.server}: ${entry.error !== undefined ? `⚠ ${resolverErrorLabel(entry.error, t)}` : sortAddresses(entry.addresses).join(', ') || '—'}`,
+                                ),
+                              ),
+                            )
+                          : null,
                       )
                     : null,
                   h('div', { style: S.row },
@@ -1424,6 +1826,23 @@ window.__ModuleLoader__.load({
                     : null,
                 ),
                 h('div', { style: S.hint }, t('resolverRole')),
+                // Background reading and live counters live inside this expander
+                // instead of pushing the main task off the screen. Sparse stats
+                // stay hidden until at least one counter is non-zero.
+                h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 6, borderTop: '1px solid var(--dsw-alias-border-l1)' } },
+                  h('div', { style: S.label }, t('why')),
+                  h('div', { style: S.hint }, t('whyBody')),
+                  hasStats
+                    ? h('div', { style: S.stats, title: state.statePath !== undefined ? `${t('storage')}: ${state.statePath}` : undefined },
+                        statItems.map(([key, value]) =>
+                          h('div', { key, style: S.stat },
+                            h('span', { style: S.statValue }, String(value ?? 0)),
+                            h('span', { style: S.statLabel }, t(key)),
+                          ),
+                        ),
+                      )
+                    : null,
+                ),
                 h(Toggle, {
                   on: draft.scanEdges,
                   label: t('scanEdges'),
@@ -1448,28 +1867,12 @@ window.__ModuleLoader__.load({
                     style: { ...S.primary, opacity: !dirty || busy || timing || running !== null || benchmarkIpLimitInvalid ? 0.55 : 1 },
                     disabled: !dirty || busy || timing || running !== null || benchmarkIpLimitInvalid,
                     onClick: save,
-                  }, busy ? t('saving') : t('save')),
+                }, busy ? t('saving') : t('saveAll')),
                 ),
               )
             : null,
         ),
 
-        // Why, and activity
-        h('div', { style: S.card },
-          h('div', { style: S.label }, t('why')),
-          h('div', { style: S.hint }, t('whyBody')),
-          h('div', { style: S.stats },
-            statItems.map(([key, value]) =>
-              h('div', { key, style: S.stat },
-                h('span', { style: S.statValue }, String(value ?? 0)),
-                h('span', { style: S.statLabel }, t(key)),
-              ),
-            ),
-          ),
-          state.statePath !== undefined
-            ? h('div', { style: { ...S.hint, ...S.mono } }, `${t('storage')}: ${state.statePath}`)
-            : null,
-        ),
       )
     }
 

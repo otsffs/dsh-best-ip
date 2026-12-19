@@ -14,20 +14,20 @@ test('manifest is a public MIT DSH bundle with ready-to-load server/client artif
   assert.equal(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-connection'), false)
 })
 
-test('DSH compatibility starts at rc.1 and imposes no future-version ceiling', () => {
-  assert.equal(manifest.engines.dsh, '>=0.2.1-rc.1')
+test('DSH compatibility starts at 0.3.0-rc.2 and imposes no future-version ceiling', () => {
+  assert.equal(manifest.engines.dsh, '>=0.3.0-rc.2')
   const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8')
-  assert.ok(readme.includes('`>=0.2.1-rc.1`'))
+  assert.ok(readme.includes('`>=0.3.0-rc.2`'))
 })
 
-test('DSH prerelease boundaries accept rc.1/rc.2 and newer hosts but reject older releases', { skip: !process.env.npm_execpath }, () => {
+test('DSH prerelease boundaries accept 0.3.0-rc.2 and newer hosts but reject older releases', { skip: !process.env.npm_execpath }, () => {
   // npm already supplies semver; use its real comparator instead of inventing
   // a test-only version parser or adding a production dependency.
   const semver = createRequire(process.env.npm_execpath)('semver')
-  for (const version of ['0.2.1-rc.1', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.10', '0.2.1', '0.2.2', '0.3.0', '1.0.0']) {
+  for (const version of ['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.10', '0.3.0', '0.3.1', '1.0.0']) {
     assert.equal(semver.satisfies(version, manifest.engines.dsh, { includePrerelease: true }), true, version)
   }
-  for (const version of ['0.2.0', '0.2.1-alpha.9', '0.2.1-beta.9', '0.2.1-rc.0']) {
+  for (const version of ['0.2.0', '0.2.1', '0.2.2', '0.3.0-alpha.9', '0.3.0-beta.9', '0.3.0-rc.0', '0.3.0-rc.1']) {
     assert.equal(semver.satisfies(version, manifest.engines.dsh, { includePrerelease: true }), false, version)
   }
 })

@@ -35,16 +35,17 @@ function fixture({ profiles = { alpha, beta }, nativeAuth = {}, records = {}, re
   const access = createProviderAccess(ctx, { catalog, env })
   const profile = () => access.readProviderProfiles().get(selection?.provider)
   return { ctx, services, access, profile, calls, credentials,
-    select(value) { selection = value }, setLive(value) { live = value }, setDirectory(value) { directory = value } }
+    select(value) { selection = value }, setLive(value) { live = value; access.flushSettingsCache() }, setDirectory(value) { directory = value } }
 }
 
-test('exact DSH default wins over old personal route and model-list order', () => {
+test('exact DSH default is resolved while every configured provider remains selectable', () => {
   const f = fixture({ profiles: { alpha: { ...alpha, models: [{ id: 'wrong-first' }, { id: 'm1' }] }, beta } })
   assert.deepEqual(f.access.readDefaultSelection(), { provider: 'alpha', model: 'm1', source: 'default' })
-  assert.deepEqual([...f.access.readProviderProfiles().keys()], ['alpha'])
+  assert.deepEqual([...f.access.readProviderProfiles().keys()], ['alpha', 'beta'])
   assert.equal(f.profile().model, 'm1')
   f.select({ provider: 'beta', model: 'm2' })
-  assert.deepEqual([...f.access.readProviderProfiles().keys()], ['beta'])
+  assert.deepEqual([...f.access.readProviderProfiles().keys()], ['alpha', 'beta'])
+  assert.equal(f.profile().model, 'm2')
   assert.equal(f.profile().baseURL, beta.baseURL)
 })
 
@@ -55,10 +56,11 @@ test('resolved/redacted settings beat raw inert profile expressions', () => {
   assert.ok(f.calls.settings.every((options) => options.redactSecrets === true))
 })
 
-test('no default never falls back to the old configured first provider', async () => {
+test('no default never falls back to a configured provider while configured providers stay selectable', async () => {
   const f = fixture(); f.select(undefined)
   assert.equal(f.access.readDefaultSelection(), undefined)
-  assert.equal(f.access.readProviderProfiles().size, 0)
+  assert.equal(f.access.readProviderProfiles().size, 2)
+  assert.equal(f.access.readProviderProfiles().get(undefined), undefined)
   assert.equal((await f.access.describeBenchmark(undefined)).supported, false)
 })
 

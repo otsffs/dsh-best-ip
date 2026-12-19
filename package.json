@@ -1,9 +1,9 @@
 {
   "name": "dsh-best-ip",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": false,
   "type": "module",
-  "description": "Benchmark the current default model API and pick the fastest, most stable resolved IP node, optionally applying it.",
+  "description": "Benchmark the API of any configured provider and model, pick the fastest, most stable resolved IP node, and optionally apply it.",
   "license": "MIT",
   "author": "otsffs",
   "repository": {
@@ -23,7 +23,7 @@
   ],
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.1-rc.1"
+    "dsh": ">=0.3.0-rc.2"
   },
   "publishConfig": {
     "access": "public",
@@ -31,7 +31,7 @@
   },
   "scripts": {
     "check": "node --check index.js && node --check client.js && node --check providers.js && node --check bench.js && node --check probe.js && node --check store.js",
-    "test": "node --import ./test/no-network.js --test test/*.test.js",
+    "test": "node --import ./test/no-network.js --test test/*.test.js test/providers.test.mjs && node test/offline-providers.mjs && node test/state-latency.mjs",
     "check:package": "node scripts/check-package.mjs",
     "prepack": "npm run check && npm test && npm run check:package"
   },
